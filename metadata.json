@@ -1,0 +1,8 @@
+{
+  "name": "Qalam Whiteboard Studio",
+  "description": "استوديو إنتاج فيديوهات الوايت بورد والرسم بالقلم المتصل بالذكاء الاصطناعي والتعليق الصوتي العربي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
