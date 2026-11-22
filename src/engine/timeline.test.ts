@@ -1,23 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildStoryboardSyncPlan,
   computeScenePhases,
   computeTimeline,
+  deleteSceneFromList,
   detectTextDirection,
   estimateAutoDurationSec,
   findActiveScene,
   getCanvasDimensions,
+  getEffectiveSceneDuration,
 } from './timeline';
 import { getStrokeLength, ICON_DEFINITIONS, sampleStrokeAt } from './icons';
-import type { Scene } from '../types/studio';
+import { EMPTY_INITIAL_PROJECT } from '../data/presets';
+import { buildProjectJsonSpec, buildProjectMasterPrompt } from '../utils/promptExporter';
+import {
+  AI_UX_8_PROMPTS,
+  MOBILE_TABS,
+  resolveLayoutMode,
+  TABLET_DRAWER_TABS,
+} from '../utils/layoutMode';
+import {
+  createEmptyChatSession,
+  detectVideoGenerationIntent,
+  parseInlineSegments,
+  parseMarkdownBlocks,
+  stripChatBinaryDataForStorage,
+} from '../utils/chatHelpers';
+import { DEFAULT_APP_SETTINGS } from '../utils/settingsStorage';
+import type { ProjectState, Scene } from '../types/studio';
 
 const SAMPLE_SCENES: Scene[] = [
   {
     id: 's1',
     headline: 'أهلاً وسهلاً بكم',
-    subline: 'في عالم التعليم والإبداع',
-    narration: 'أهلاً وسهلاً بكم في عالم التعليم والإبداع',
-    icon: 'open-book',
+    subline: 'في عالم الذكاء الاصطناعي والإبداع',
+    narration: 'أهلاً وسهلاً بكم في عالم الذكاء الاصطناعي والإبداع',
+    icon: 'lightbulb',
     layout: 'text-top-icon-bottom',
     showDivider: false,
     autoDuration: false,
@@ -28,11 +47,11 @@ const SAMPLE_SCENES: Scene[] = [
   },
   {
     id: 's2',
-    headline: 'AFH Studio',
-    subline: 'التعلُّم بطريقة مختلفة!',
-    callout: 'للتواصل والحجز: 01030133360',
-    narration: 'AFH Studio التعلم بطريقة مختلفة. للتواصل والحجز 01030133360',
-    icon: 'graduation-cap',
+    headline: 'AFH Nexus',
+    subline: 'ذكاء اصطناعي متكامل',
+    callout: 'للتواصل المباشر: 01030133360',
+    narration: 'AFH Nexus ذكاء اصطناعي متكامل. للتواصل المباشر 01030133360',
+    icon: 'rocket',
     layout: 'logo-top-text-bottom',
     showDivider: true,
     holdAtEnd: true,
@@ -55,7 +74,7 @@ test('getCanvasDimensions returns exact dimensions for all presets and clamps cu
   assert.deepEqual(getCanvasDimensions('custom', 100, 9999), { width: 320, height: 3840 });
 });
 
-test('estimateAutoDurationSec scales naturally with audio duration and text length', () => {
+test('estimateAutoDurationSec scales naturally and manual duration enforces 1.8s floor', () => {
   const shortScene: Scene = {
     ...SAMPLE_SCENES[0],
     headline: 'مرحباً',
@@ -65,9 +84,10 @@ test('estimateAutoDurationSec scales naturally with audio duration and text leng
   };
   const longScene: Scene = {
     ...SAMPLE_SCENES[0],
-    headline: 'نحن نقدم أفضل المناهج التفاعلية لجميع المراحل الدراسية',
-    subline: 'مع شرح مبسط ورسومات توضيحية بالقلم تساعد الطالب على الفهم السريع',
-    narration: 'نحن نقدم أفضل المناهج التفاعلية لجميع المراحل الدراسية مع شرح مبسط ورسومات توضيحية بالقلم تساعد الطالب على الفهم السريع',
+    headline: 'تحليل الملفات وتوليد المشاهد البصرية بالذكاء الاصطناعي المتقدم',
+    subline: 'مع شرح مبسط ورسومات توضيحية متصلة تساعد على الفهم السريع',
+    narration:
+      'تحليل الملفات وتوليد المشاهد البصرية بالذكاء الاصطناعي المتقدم مع شرح مبسط ورسومات توضيحية متصلة تساعد على الفهم السريع',
     autoDuration: true,
   };
   assert.ok(estimateAutoDurationSec(longScene) > estimateAutoDurationSec(shortScene));
@@ -77,12 +97,29 @@ test('estimateAutoDurationSec scales naturally with audio duration and text leng
     audioDurationSec: 5.2,
   };
   assert.equal(estimateAutoDurationSec(voicedScene), 5.9);
+
+  const clampedManual: Scene = {
+    ...SAMPLE_SCENES[0],
+    autoDuration: false,
+    durationSec: 0.4,
+  };
+  assert.equal(getEffectiveSceneDuration(clampedManual), 1.8);
+});
+
+test('deleteSceneFromList removes scenes cleanly down to 0 scenes', () => {
+  const afterFirst = deleteSceneFromList(SAMPLE_SCENES, 's1');
+  assert.equal(afterFirst.length, 1);
+  assert.equal(afterFirst[0].id, 's2');
+
+  const afterFinal = deleteSceneFromList(afterFirst, 's2');
+  assert.equal(afterFinal.length, 0);
+  assert.deepEqual(afterFinal, []);
 });
 
 test('detectTextDirection detects Arabic as rtl and English as ltr', () => {
   assert.equal(detectTextDirection('أهلاً وسهلاً بكم'), 'rtl');
-  assert.equal(detectTextDirection('AFH Studio'), 'ltr');
-  assert.equal(detectTextDirection('معاكم AFH Studio'), 'rtl');
+  assert.equal(detectTextDirection('AFH Nexus'), 'ltr');
+  assert.equal(detectTextDirection('معاكم AFH Nexus'), 'rtl');
 });
 
 test('computeTimeline builds contiguous non-overlapping scene windows', () => {
@@ -136,4 +173,189 @@ test('icon stroke length and sampling return exact endpoints', () => {
   const end = sampleStrokeAt(seg, 70);
   assert.equal(end.x, 30);
   assert.equal(end.y, 40);
+});
+
+test('computeScenePhases scales drawing progress across 0.3x-3.0x speed and tracks enterProgress', () => {
+  const fastScene: Scene = {
+    ...SAMPLE_SCENES[0],
+    penSpeed: 2.5,
+    transition: 'slide-left',
+    transitionDurationSec: 0.6,
+  };
+  const slowScene: Scene = {
+    ...SAMPLE_SCENES[0],
+    penSpeed: 0.5,
+    transition: 'none',
+  };
+
+  const fastMid = computeScenePhases(1.0, 4.0, fastScene, 1.0);
+  const slowMid = computeScenePhases(1.0, 4.0, slowScene, 1.0);
+
+  assert.ok(fastMid.headlineProgress > slowMid.headlineProgress);
+  assert.ok(fastMid.enterProgress === 1);
+
+  const entering = computeScenePhases(0.3, 4.0, fastScene, 1.0);
+  assert.ok(entering.enterProgress > 0.4 && entering.enterProgress < 0.6);
+  assert.equal(slowMid.enterProgress, 1);
+});
+
+test('buildStoryboardSyncPlan links timing, narration segment, visual summary, and hand action', () => {
+  const project: ProjectState = {
+    title: 'مشروع علوم',
+    subjectMode: 'science',
+    voiceProvider: 'gemini',
+    defaultVoice: 'Charon',
+    elevenLabsVoiceId: 'v1',
+    brand: {
+      aspectRatio: '16:9',
+      topTitle: 'AFH Nexus',
+      bottomTitle: 'AFH Nexus',
+      primaryColor: '#081B54',
+      accentColor: '#00BFB2',
+      backgroundColor: '#FFFFFF',
+      showFrameLines: true,
+      penSpeed: 1.0,
+      sleeveColor: '#081B54',
+      defaultTransition: 'zoom-in',
+    },
+    scenes: [
+      {
+        ...SAMPLE_SCENES[0],
+        imageRevealMode: 'outline-then-color',
+        customImageDataUrl: 'data:image/png;base64,AAA',
+        syncSegment: 'مقدمة العرض التقني التمهيدية',
+      },
+      {
+        ...SAMPLE_SCENES[1],
+        transition: 'slide-up',
+      },
+    ],
+  };
+
+  const rows = buildStoryboardSyncPlan(project);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].spokenSegment, 'مقدمة العرض التقني التمهيدية');
+  assert.equal(rows[0].handAction, 'sketch-then-color');
+  assert.equal(rows[0].transition, 'zoom-in');
+  assert.equal(rows[1].transition, 'slide-up');
+  assert.equal(rows[1].handAction, 'point-and-highlight');
+});
+
+test('empty 0-scene project starts clean with AFH Nexus identity and exports master prompt + JSON spec', () => {
+  assert.equal(EMPTY_INITIAL_PROJECT.scenes.length, 0);
+  assert.equal(EMPTY_INITIAL_PROJECT.brand.bottomTitle, 'AFH Nexus');
+  assert.equal(DEFAULT_APP_SETTINGS.theme, 'light');
+  assert.equal(DEFAULT_APP_SETTINGS.defaultModel, 'gemini-4-hydrogen');
+
+  const { entries, totalDurationSec } = computeTimeline(EMPTY_INITIAL_PROJECT.scenes);
+  assert.equal(entries.length, 0);
+  assert.equal(totalDurationSec, 0);
+  assert.equal(findActiveScene(entries, 0), null);
+
+  assert.equal(AI_UX_8_PROMPTS.length, 8);
+  const promptText = buildProjectMasterPrompt(EMPTY_INITIAL_PROJECT, 'إضافة أمثلة تفاعلية');
+  assert.ok(promptText.includes('AFH Nexus'));
+  assert.ok(promptText.includes('Scenes Count: 0'));
+  assert.ok(promptText.includes('[0 Scenes]'));
+  assert.ok(promptText.includes('إضافة أمثلة تفاعلية'));
+  assert.ok(promptText.includes('8 Core System & UI/UX Module Prompts'));
+  assert.ok(promptText.includes('[MOBILE]'));
+  assert.ok(promptText.includes('[TABLET]'));
+  assert.ok(promptText.includes('[DESKTOP]'));
+
+  const jsonSpec = buildProjectJsonSpec(EMPTY_INITIAL_PROJECT, DEFAULT_APP_SETTINGS, 'تحديث') as {
+    platform: string;
+    project: { sceneCount: number };
+    customImprovements: string;
+  };
+  assert.equal(jsonSpec.platform, 'AFH Nexus');
+  assert.equal(jsonSpec.project.sceneCount, 0);
+  assert.equal(jsonSpec.customImprovements, 'تحديث');
+});
+
+test('resolveLayoutMode selects mobile, tablet, desktop and honors AFH Nexus mobile 5-tab bar', () => {
+  assert.equal(resolveLayoutMode(390), 'mobile');
+  assert.equal(resolveLayoutMode(767), 'mobile');
+  assert.equal(resolveLayoutMode(768), 'tablet');
+  assert.equal(resolveLayoutMode(820), 'tablet');
+  assert.equal(resolveLayoutMode(1023), 'tablet');
+  assert.equal(resolveLayoutMode(1024), 'desktop');
+  assert.equal(resolveLayoutMode(1440), 'desktop');
+  assert.equal(resolveLayoutMode(1440, 'mobile'), 'mobile');
+  assert.equal(resolveLayoutMode(390, 'tablet'), 'tablet');
+
+  assert.deepEqual(
+    MOBILE_TABS.map((t) => t.label),
+    ['المحادثة', 'المشاهد', 'الهوية', 'الصوت', 'المزيد']
+  );
+  assert.equal(TABLET_DRAWER_TABS.length, 4);
+});
+
+test('chatHelpers parses Markdown tables, math blocks, sanitized links, and temporary session storage stripping', () => {
+  const md = [
+    '# عنوان رئيسي',
+    'فقرة تحتوي على **نص عريض** و `code()` ومعادلة $E=mc^2$ و [رابط](https://example.com) و [خطر](javascript:alert(1)).',
+    '$$',
+    'a^2 + b^2 = c^2',
+    '$$',
+    '| الميزة | الحالة |',
+    '| --- | --- |',
+    '| الدردشة | مفعلة |',
+    '```ts',
+    'const x: number = 42;',
+    '```',
+    '- عنصر أول',
+    '- عنصر ثاني',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks[0].type, 'heading');
+  assert.equal(blocks[1].type, 'paragraph');
+  assert.equal(blocks[2].type, 'math');
+  assert.equal(blocks[3].type, 'table');
+  if (blocks[3].type === 'table') {
+    assert.deepEqual(blocks[3].headers, ['الميزة', 'الحالة']);
+    assert.deepEqual(blocks[3].rows, [['الدردشة', 'مفعلة']]);
+  }
+  assert.equal(blocks[4].type, 'code');
+  if (blocks[4].type === 'code') {
+    assert.equal(blocks[4].language, 'ts');
+    assert.equal(blocks[4].code, 'const x: number = 42;');
+  }
+  assert.equal(blocks[5].type, 'list');
+
+  if (blocks[1].type === 'paragraph') {
+    const inline = parseInlineSegments(blocks[1].text);
+    const links = inline.filter((s) => s.type === 'link');
+    const mathSegs = inline.filter((s) => s.type === 'math');
+    assert.equal(links.length, 1);
+    assert.equal(mathSegs.length, 1);
+    if (links[0].type === 'link') {
+      assert.equal(links[0].href, 'https://example.com');
+    }
+  }
+
+  assert.equal(detectVideoGenerationIntent('أنشئ فيديو احترافي عن الذكاء الاصطناعي'), true);
+  assert.equal(detectVideoGenerationIntent('اكتب لي دالة TypeScript للفرز'), false);
+
+  const session = createEmptyChatSession('جلسة اختبار');
+  session.messages.push({
+    id: 'm1',
+    role: 'user',
+    content: 'اختبار',
+    createdAt: new Date().toISOString(),
+    attachments: [
+      { id: 'a1', name: 'doc.pdf', mimeType: 'application/pdf', sizeBytes: 120, dataBase64: 'SECRET_BIG' },
+    ],
+    audioBase64: 'AUDIO_BIG',
+    generatedImages: ['data:image/png;base64,BIG'],
+  });
+  const tempSession = createEmptyChatSession('جلسة مؤقتة');
+  tempSession.isTemporary = true;
+
+  const sanitized = stripChatBinaryDataForStorage([session, tempSession]);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].messages[0].audioBase64, undefined);
+  assert.equal(sanitized[0].messages[0].generatedImages, undefined);
+  assert.equal(sanitized[0].messages[0].attachments?.[0].dataBase64, undefined);
 });

@@ -16,7 +16,16 @@ import {
   lerp,
   resolveSceneDirection,
 } from './timeline';
-import type { BrandConfig, IconId, ProjectState, Scene, VideoStyle } from '../types/studio';
+import type {
+  BrandConfig,
+  CaptionStyle,
+  IconId,
+  ImageRevealMode,
+  ProjectState,
+  Scene,
+  TransitionType,
+  VideoStyle,
+} from '../types/studio';
 
 interface PenTarget {
   x: number;
@@ -86,7 +95,6 @@ function drawStyleBackground(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle wooden/chalk frame edge
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = Math.max(2, minDim * 0.004);
@@ -103,7 +111,6 @@ function drawStyleBackground(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Soft ambient glow orbs
     ctx.save();
     const drift = Math.sin(rawProgress * Math.PI * 2) * minDim * 0.03;
     const g1 = ctx.createRadialGradient(w * 0.2, h * 0.25 + drift, 0, w * 0.2, h * 0.25 + drift, minDim * 0.45);
@@ -163,7 +170,6 @@ function drawStyleBackground(
     }
     ctx.stroke();
 
-    // Notebook vertical margin line
     ctx.strokeStyle = 'rgba(244, 63, 94, 0.22)';
     ctx.lineWidth = 2;
     const marginX = Math.max(48, Math.round(w * 0.06));
@@ -184,7 +190,6 @@ function drawStyleBackground(
     return;
   }
 
-  // Default: 'whiteboard'
   ctx.fillStyle = brand.backgroundColor || '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
 }
@@ -373,34 +378,77 @@ function drawProgressiveImage(
   maxW: number,
   maxH: number,
   progress: number,
-  isDarkBackground: boolean
+  isDarkBackground: boolean,
+  revealMode: ImageRevealMode = 'standard',
+  beforeImg?: HTMLImageElement | null
 ): { tipX: number; tipY: number } | null {
-  if (!img.complete || img.naturalWidth === 0 || progress <= 0) return null;
+  const hasAfter = img.complete && img.naturalWidth > 0;
+  const hasBefore = Boolean(beforeImg && beforeImg.complete && beforeImg.naturalWidth > 0);
+  if ((!hasAfter && !hasBefore) || progress <= 0) return null;
+
+  const baseImg = hasAfter ? img : beforeImg!;
   const p = clamp01(progress);
-  const ratio = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
-  const drawW = img.naturalWidth * ratio;
-  const drawH = img.naturalHeight * ratio;
+  const ratio = Math.min(maxW / baseImg.naturalWidth, maxH / baseImg.naturalHeight);
+  const drawW = baseImg.naturalWidth * ratio;
+  const drawH = baseImg.naturalHeight * ratio;
   const left = centerX - drawW / 2;
   const top = centerY - drawH / 2;
+
+  const drawContained = (targetImg: HTMLImageElement, grayscaleSketch = false) => {
+    ctx.save();
+    if (grayscaleSketch) {
+      ctx.filter = 'grayscale(100%) contrast(165%) brightness(108%)';
+    }
+    if (isDarkBackground) {
+      const pad = Math.max(10, Math.min(18, drawW * 0.08));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(left - pad, top - pad, drawW + pad * 2, drawH + pad * 2, Math.max(12, pad));
+      ctx.fill();
+      ctx.drawImage(targetImg, left, top, drawW, drawH);
+    } else {
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(targetImg, left, top, drawW, drawH);
+    }
+    ctx.restore();
+  };
+
+  if (revealMode === 'before-after' || revealMode === 'outline-then-color') {
+    const sketchPhase = clamp01(p / 0.48);
+    const colorPhase = clamp01((p - 0.48) / 0.52);
+
+    // Phase 1: sketch/before layer
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left - 14, top - 14, (drawW + 28) * sketchPhase, drawH + 28);
+    ctx.clip();
+    if (revealMode === 'before-after' && hasBefore) {
+      drawContained(beforeImg!, false);
+    } else if (hasAfter) {
+      drawContained(img, true);
+    }
+    ctx.restore();
+
+    // Phase 2: colored final layer sweeping across the sketch
+    if (colorPhase > 0 && hasAfter) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left - 14, top - 14, (drawW + 28) * colorPhase, drawH + 28);
+      ctx.clip();
+      drawContained(img, false);
+      ctx.restore();
+    }
+
+    const activeSweep = colorPhase > 0 ? colorPhase : sketchPhase;
+    const scanY = centerY + Math.sin(activeSweep * Math.PI * 12) * (drawH * 0.3);
+    return { tipX: left + drawW * activeSweep, tipY: scanY };
+  }
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(left - 14, top - 14, (drawW + 28) * p, drawH + 28);
   ctx.clip();
-
-  if (isDarkBackground) {
-    // Clean white badge behind light-ground logos when style is dark
-    const pad = Math.max(10, Math.min(18, drawW * 0.08));
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.roundRect(left - pad, top - pad, drawW + pad * 2, drawH + pad * 2, Math.max(12, pad));
-    ctx.fill();
-    ctx.drawImage(img, left, top, drawW, drawH);
-  } else {
-    // Multiply blends crisp white-background logos seamlessly onto light boards
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.drawImage(img, left, top, drawW, drawH);
-  }
+  drawContained(baseImg, false);
   ctx.restore();
 
   const scanY = centerY + Math.sin(p * Math.PI * 10) * (drawH * 0.28);
@@ -507,7 +555,7 @@ function drawProgressiveDivider(
   return { tipX: currentX, tipY: y };
 }
 
-function drawStudioEmblemOrLogo(
+function drawBrandEmblemOrLogo(
   ctx: CanvasRenderingContext2D,
   centerX: number,
   centerY: number,
@@ -563,20 +611,11 @@ function drawStudioEmblemOrLogo(
   ctx.arc(10, 12, 22, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = palette.isDark ? '#0F2B46' : '#FFFFFF';
+  ctx.fillStyle = palette.isDark ? '#2D3748' : '#FFFFFF';
   ctx.beginPath();
   ctx.moveTo(4, 3);
   ctx.lineTo(20, 12);
   ctx.lineTo(4, 21);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = palette.primaryInk;
-  ctx.beginPath();
-  ctx.moveTo(0, -58);
-  ctx.lineTo(44, -40);
-  ctx.lineTo(0, -22);
-  ctx.lineTo(-44, -40);
   ctx.closePath();
   ctx.fill();
 
@@ -589,7 +628,7 @@ function drawStudioEmblemOrLogo(
   ctx.stroke();
 
   if (includeWordmark) {
-    const brandLabel = brand.bottomTitle.trim() || brand.topTitle.trim() || 'AFH Studio';
+    const brandLabel = brand.bottomTitle.trim() || brand.topTitle.trim() || 'AFH Nexus';
     ctx.font = '800 44px "Plus Jakarta Sans", "Cairo", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -786,7 +825,7 @@ function drawPenHand(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#0F2B46';
+  ctx.fillStyle = '#2A3890';
   ctx.beginPath();
   ctx.moveTo(11, -5.5);
   ctx.lineTo(29, -8.5);
@@ -878,57 +917,96 @@ function drawPenHand(
 export interface RendererAssets {
   logoImg?: HTMLImageElement | null;
   sceneImg?: HTMLImageElement | null;
+  beforeImg?: HTMLImageElement | null;
   penImg?: HTMLImageElement | null;
 }
 
-export function renderWhiteboardFrame(
+function applyTransitionTransform(
   ctx: CanvasRenderingContext2D,
-  project: ProjectState,
-  timeSec: number,
-  assetsOrLogo?: HTMLImageElement | RendererAssets | null
-): { activeSceneIndex: number; totalDurationSec: number } {
-  const assets: RendererAssets =
-    assetsOrLogo && 'logoImg' in assetsOrLogo
-      ? assetsOrLogo
-      : { logoImg: assetsOrLogo as HTMLImageElement | null | undefined };
+  w: number,
+  h: number,
+  stageTop: number,
+  stageBottom: number,
+  transition: TransitionType,
+  enterProgress: number,
+  exitFade: number
+): void {
+  const easeIn = easeInOutCubic(enterProgress);
+  const easeOut = easeInOutCubic(exitFade);
 
-  const { brand, scenes } = project;
-  const { width: w, height: h } = getCanvasDimensions(
-    brand.aspectRatio,
-    brand.customWidth,
-    brand.customHeight
-  );
-  const style: VideoStyle = brand.videoStyle || 'whiteboard';
-  const palette = resolveStylePalette(brand, style);
+  let alpha = 1 - easeOut;
+  let offsetX = 0;
+  let offsetY = 0;
+  let scale = 1;
 
-  const { entries, totalDurationSec } = computeTimeline(scenes);
-  const active = findActiveScene(entries, timeSec);
-  const activePhases = active
-    ? computeScenePhases(
-        active.localTimeSec,
-        active.entry.endSec - active.entry.startSec,
-        active.entry.scene,
-        brand.penSpeed
-      )
-    : null;
-
-  drawStyleBackground(ctx, w, h, brand, style, activePhases?.rawProgress ?? 0);
-  const { topY, bottomLineY } = drawTopBottomFrame(ctx, w, h, brand, palette);
-
-  if (scenes.length === 0 || !active || !activePhases) {
-    ctx.fillStyle = palette.isDark ? '#CBD5E1' : '#64748B';
-    ctx.font = `600 ${Math.round(Math.max(18, Math.min(32, Math.min(w, h) * 0.032)))}px "Cairo", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('أضف مشهداً من القائمة للبدء', w / 2, h / 2);
-    return { activeSceneIndex: -1, totalDurationSec: 0 };
+  if (transition === 'none') {
+    ctx.globalAlpha = 1;
+    return;
   }
 
-  const { entry } = active;
-  const scene: Scene = entry.scene;
-  const phases = activePhases;
+  if (transition === 'fade') {
+    alpha *= easeIn;
+  } else if (transition === 'slide-left') {
+    alpha *= Math.min(1, easeIn * 1.4);
+    offsetX = (1 - easeIn) * (w * 0.28) - easeOut * (w * 0.24);
+  } else if (transition === 'slide-right') {
+    alpha *= Math.min(1, easeIn * 1.4);
+    offsetX = -(1 - easeIn) * (w * 0.28) + easeOut * (w * 0.24);
+  } else if (transition === 'slide-up') {
+    alpha *= Math.min(1, easeIn * 1.4);
+    offsetY = (1 - easeIn) * (h * 0.16) - easeOut * (h * 0.12);
+  } else if (transition === 'zoom-in') {
+    alpha *= Math.min(1, easeIn * 1.4);
+    scale = lerp(0.86, 1.0, easeIn) + easeOut * 0.08;
+  } else if (transition === 'zoom-out') {
+    alpha *= Math.min(1, easeIn * 1.4);
+    scale = lerp(1.14, 1.0, easeIn) - easeOut * 0.08;
+  } else if (transition === 'wipe') {
+    const clipW = w * easeIn * (1 - easeOut);
+    ctx.beginPath();
+    ctx.rect(0, stageTop - 16, clipW, stageBottom - stageTop + 32);
+    ctx.clip();
+  }
+
+  ctx.globalAlpha = clamp01(alpha);
+  if (offsetX !== 0 || offsetY !== 0 || scale !== 1) {
+    const cx = w / 2;
+    const cy = (stageTop + stageBottom) / 2;
+    ctx.translate(cx + offsetX, cy + offsetY);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
+}
+
+function renderSceneLayer(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  topY: number,
+  bottomLineY: number,
+  brand: BrandConfig,
+  style: VideoStyle,
+  palette: EffectivePalette,
+  scene: Scene,
+  localTimeSec: number,
+  sceneDurationSec: number,
+  assets: RendererAssets,
+  options: {
+    showPen: boolean;
+    transitionOverride?: { enterProgress: number; exitFade: number; transition: TransitionType };
+  }
+): void {
+  const phases = computeScenePhases(
+    localTimeSec,
+    sceneDurationSec,
+    scene,
+    brand.penSpeed
+  );
   const dir = resolveSceneDirection(scene);
-  const contentAlpha = 1 - easeInOutCubic(phases.exitFade);
+  const transition =
+    options.transitionOverride?.transition ?? scene.transition ?? brand.defaultTransition ?? 'fade';
+  const enterProgress = options.transitionOverride?.enterProgress ?? phases.enterProgress;
+  const exitFade = options.transitionOverride?.exitFade ?? phases.exitFade;
 
   const cx = w / 2;
   const stageTop = topY + Math.max(24, h * 0.035);
@@ -941,7 +1019,13 @@ export function renderWhiteboardFrame(
   const hasSubline = scene.subline.trim().length > 0;
   const hasCallout = Boolean(scene.callout && scene.callout.trim().length > 0);
   const hasCustomSketch = Boolean(scene.customStrokes && scene.customStrokes.length > 0);
-  const hasCustomImage = Boolean(scene.customImageDataUrl && assets.sceneImg);
+  const hasCustomImage = Boolean(
+    (scene.customImageDataUrl && assets.sceneImg) ||
+      (scene.beforeImageDataUrl && assets.beforeImg)
+  );
+  const effectiveRevealMode: ImageRevealMode =
+    scene.imageRevealMode ||
+    (scene.beforeImageDataUrl ? 'before-after' : 'standard');
   const hasIcon =
     scene.layout !== 'text-only' &&
     (scene.icon !== 'none' ||
@@ -949,7 +1033,6 @@ export function renderWhiteboardFrame(
       hasCustomSketch ||
       hasCustomImage);
 
-  // Adaptive scale for any arbitrary width x height
   const baseScale = isPortrait
     ? Math.min(w / 1080, stageH / 1450)
     : Math.min(w / 1200, stageH / 600);
@@ -970,7 +1053,6 @@ export function renderWhiteboardFrame(
   const calloutBoxW = Math.round(Math.min(w * 0.82, (isPortrait ? 820 : 620) * s));
   const calloutBoxH = Math.round(Math.min(stageH * 0.24, (isPortrait ? 196 : 108) * s));
 
-  // Build ordered vertical stack inside [stageTop, stageBottom] so nothing ever clips or overlaps at ANY dimension
   interface SlotItem {
     key: 'logoOrIcon' | 'headline' | 'subline' | 'divider' | 'bottomIcon' | 'callout' | 'miniAccent';
     height: number;
@@ -1032,14 +1114,13 @@ export function renderWhiteboardFrame(
   let activePenTip: { tipX: number; tipY: number } | null = null;
 
   ctx.save();
-  ctx.globalAlpha = contentAlpha;
+  applyTransitionTransform(ctx, w, h, stageTop, stageBottom, transition, enterProgress, exitFade);
 
-  // Draw top logo or icon
   if (yMap.logoOrIcon !== undefined) {
     let iconTip: { tipX: number; tipY: number } | null = null;
     if (scene.layout === 'logo-top-text-bottom') {
       const headlineMentionsBrand = scene.headline.toLowerCase().includes('afh');
-      iconTip = drawStudioEmblemOrLogo(
+      iconTip = drawBrandEmblemOrLogo(
         ctx,
         cx,
         yMap.logoOrIcon,
@@ -1050,16 +1131,18 @@ export function renderWhiteboardFrame(
         !headlineMentionsBrand,
         assets.logoImg
       );
-    } else if (hasCustomImage && assets.sceneImg) {
+    } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
       iconTip = drawProgressiveImage(
         ctx,
-        assets.sceneImg,
+        assets.sceneImg || assets.beforeImg!,
         cx,
         yMap.logoOrIcon,
         mainIconSize * 1.45 * compress,
         mainIconSize * 1.15 * compress,
         phases.iconProgress,
-        palette.isDark
+        palette.isDark,
+        effectiveRevealMode,
+        assets.beforeImg
       );
     } else if (hasCustomSketch && scene.customStrokes) {
       iconTip = drawProgressiveStrokes(
@@ -1088,12 +1171,20 @@ export function renderWhiteboardFrame(
     }
   }
 
-  // Draw headline
+  const captionStyle: CaptionStyle = brand.captionStyle || 'classic';
+  const headlineHighlight =
+    captionStyle === 'highlight-box'
+      ? palette.isDark
+        ? 'rgba(0, 229, 212, 0.18)'
+        : 'rgba(0, 191, 178, 0.14)'
+      : style === 'kinetic-typography'
+        ? 'rgba(0, 191, 178, 0.14)'
+        : undefined;
+
   if (yMap.headline !== undefined) {
+    const lowerHead = scene.headline.trim().toLowerCase();
     const headlineDir =
-      scene.headline.trim().toLowerCase() === 'afh studio' ? 'ltr' : dir;
-    const kineticSwipe =
-      style === 'kinetic-typography' ? 'rgba(0, 191, 178, 0.14)' : undefined;
+      lowerHead === 'afh ai' || lowerHead === 'afh studio' ? 'ltr' : dir;
     const hTip = drawProgressiveTextLine(
       ctx,
       scene.headline,
@@ -1104,14 +1195,26 @@ export function renderWhiteboardFrame(
       headlineDir,
       phases.headlineProgress,
       w * 0.86,
-      kineticSwipe
+      headlineHighlight
     );
+    if (captionStyle === 'underline-marker' && phases.headlineProgress > 0.05) {
+      const markerW = Math.min(w * 0.68, Math.max(140, scene.headline.length * headlinePx * 0.44));
+      drawProgressiveDivider(
+        ctx,
+        cx,
+        yMap.headline + headlinePx * 0.62,
+        markerW,
+        phases.headlineProgress,
+        headlineDir,
+        palette,
+        Math.max(3, headlinePx * 0.08)
+      );
+    }
     if (phases.activeStage === 'headline' && hTip) {
       activePenTip = hTip;
     }
   }
 
-  // Draw subline
   if (yMap.subline !== undefined) {
     const sTip = drawProgressiveTextLine(
       ctx,
@@ -1122,14 +1225,18 @@ export function renderWhiteboardFrame(
       sublineColor,
       dir,
       phases.sublineProgress,
-      w * 0.84
+      w * 0.84,
+      captionStyle === 'highlight-box'
+        ? palette.isDark
+          ? 'rgba(255, 255, 255, 0.08)'
+          : 'rgba(15, 43, 70, 0.06)'
+        : undefined
     );
     if (phases.activeStage === 'subline' && sTip) {
       activePenTip = sTip;
     }
   }
 
-  // Draw divider
   if (yMap.divider !== undefined) {
     const dividerW = Math.min(w * 0.52, (isPortrait ? 480 : 390) * s);
     const dTip = drawProgressiveDivider(
@@ -1147,19 +1254,20 @@ export function renderWhiteboardFrame(
     }
   }
 
-  // Draw bottom icon (for text-top-icon-bottom)
   if (yMap.bottomIcon !== undefined) {
     let iconTip: { tipX: number; tipY: number } | null = null;
-    if (hasCustomImage && assets.sceneImg) {
+    if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
       iconTip = drawProgressiveImage(
         ctx,
-        assets.sceneImg,
+        assets.sceneImg || assets.beforeImg!,
         cx,
         yMap.bottomIcon,
         mainIconSize * 1.45 * compress,
         mainIconSize * 1.15 * compress,
         phases.iconProgress,
-        palette.isDark
+        palette.isDark,
+        effectiveRevealMode,
+        assets.beforeImg
       );
     } else if (hasCustomSketch && scene.customStrokes) {
       iconTip = drawProgressiveStrokes(
@@ -1187,7 +1295,6 @@ export function renderWhiteboardFrame(
     }
   }
 
-  // Draw callout box
   if (yMap.callout !== undefined && scene.callout) {
     const cTip = drawContactCallout(
       ctx,
@@ -1204,13 +1311,23 @@ export function renderWhiteboardFrame(
     }
   }
 
-  // Draw mini accent icon in vertical logo scenes
   if (yMap.miniAccent !== undefined) {
     const sz = miniIconSize * compress;
     if (hasCustomSketch && scene.customStrokes) {
       drawProgressiveStrokes(ctx, scene.customStrokes, cx, yMap.miniAccent, sz * 1.1, phases.iconProgress, palette);
-    } else if (hasCustomImage && assets.sceneImg) {
-      drawProgressiveImage(ctx, assets.sceneImg, cx, yMap.miniAccent, sz * 1.4, sz * 1.1, phases.iconProgress, palette.isDark);
+    } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
+      drawProgressiveImage(
+        ctx,
+        assets.sceneImg || assets.beforeImg!,
+        cx,
+        yMap.miniAccent,
+        sz * 1.4,
+        sz * 1.1,
+        phases.iconProgress,
+        palette.isDark,
+        effectiveRevealMode,
+        assets.beforeImg
+      );
     } else if (scene.icon !== 'none') {
       drawProgressiveIcon(ctx, scene.icon, cx, yMap.miniAccent, sz, phases.iconProgress, palette);
     }
@@ -1218,18 +1335,33 @@ export function renderWhiteboardFrame(
 
   ctx.restore();
 
-  // Pen hand rendering (optional if disabled for pure motion / kinetic styles)
-  if (brand.showPenHand !== false) {
+  if (options.showPen && brand.showPenHand !== false && enterProgress >= 0.4) {
     const restX = scene.holdAtEnd ? w + 140 : w * 0.78;
     const restY = scene.holdAtEnd ? h * 0.76 : h * 0.56;
     let penTarget: PenTarget;
 
     if (activePenTip) {
-      const tiltWobble = Math.sin(phases.rawProgress * Math.PI * 24) * 3.5;
+      const freq = scene.handAction === 'sketch-then-color' ? 32 : 24;
+      const tiltWobble = Math.sin(phases.rawProgress * Math.PI * freq) * 3.5;
       penTarget = {
         x: activePenTip.tipX,
         y: activePenTip.tipY,
-        angleDeg: 18 + tiltWobble,
+        angleDeg: (scene.handAction === 'sketch-then-color' ? 22 : 18) + tiltWobble,
+        visible: true,
+      };
+    } else if (scene.handAction === 'point-and-highlight' && phases.rawProgress < 0.92) {
+      const anchorX =
+        yMap.callout !== undefined
+          ? cx + calloutBoxW * 0.28
+          : dir === 'rtl'
+          ? cx - w * 0.14
+          : cx + w * 0.14;
+      const anchorY = (yMap.callout ?? yMap.divider ?? yMap.headline ?? h * 0.52) + 8 * s;
+      const pulse = Math.sin((phases.rawProgress - 0.72) * Math.PI * 10) * 6 * s;
+      penTarget = {
+        x: anchorX + pulse * 0.5,
+        y: anchorY + Math.abs(pulse) * 0.6,
+        angleDeg: 14,
         visible: true,
       };
     } else {
@@ -1258,6 +1390,135 @@ export function renderWhiteboardFrame(
         assets.penImg
       );
     }
+  }
+}
+
+export function renderWhiteboardFrame(
+  ctx: CanvasRenderingContext2D,
+  project: ProjectState,
+  timeSec: number,
+  assetsOrLogo?: HTMLImageElement | RendererAssets | null
+): { activeSceneIndex: number; totalDurationSec: number } {
+  const assets: RendererAssets =
+    assetsOrLogo && 'logoImg' in assetsOrLogo
+      ? assetsOrLogo
+      : { logoImg: assetsOrLogo as HTMLImageElement | null | undefined };
+
+  const { brand, scenes } = project;
+  const { width: w, height: h } = getCanvasDimensions(
+    brand.aspectRatio,
+    brand.customWidth,
+    brand.customHeight
+  );
+  const style: VideoStyle = brand.videoStyle || 'whiteboard';
+  const palette = resolveStylePalette(brand, style);
+
+  const { entries, totalDurationSec } = computeTimeline(scenes);
+  const active = findActiveScene(entries, timeSec);
+  const activeDur = active ? active.entry.endSec - active.entry.startSec : 1;
+  const activePhases = active
+    ? computeScenePhases(active.localTimeSec, activeDur, active.entry.scene, brand.penSpeed)
+    : null;
+
+  drawStyleBackground(ctx, w, h, brand, style, activePhases?.rawProgress ?? 0);
+  const { topY, bottomLineY } = drawTopBottomFrame(ctx, w, h, brand, palette);
+
+  if (scenes.length === 0 || !active || !activePhases) {
+    const midY = (topY + bottomLineY) / 2;
+    const minDim = Math.min(w, h);
+    if (assets.logoImg && assets.logoImg.naturalWidth > 0 && assets.logoImg.naturalHeight > 0) {
+      const maxBox = Math.round(Math.min(w * 0.36, (bottomLineY - topY) * 0.32));
+      const ratio = assets.logoImg.naturalWidth / assets.logoImg.naturalHeight;
+      const drawW = ratio >= 1 ? maxBox : maxBox * ratio;
+      const drawH = ratio >= 1 ? maxBox / ratio : maxBox;
+      ctx.drawImage(
+        assets.logoImg,
+        w / 2 - drawW / 2,
+        midY - drawH - 22,
+        drawW,
+        drawH
+      );
+    }
+    ctx.fillStyle = palette.primaryInk;
+    ctx.font = `800 ${Math.round(Math.max(20, Math.min(40, minDim * 0.04)))}px "Cairo", "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('AFH Nexus — ذكاء اصطناعي', w / 2, midY + 18);
+
+    ctx.fillStyle = palette.isDark ? '#CBD5E1' : '#64748B';
+    ctx.font = `600 ${Math.round(Math.max(14, Math.min(24, minDim * 0.025)))}px "Cairo", sans-serif`;
+    ctx.fillText('ابدأ المحادثة مع AFH Nexus أو أضف مشهداً يدوياً أو اختر قالباً جاهزاً', w / 2, midY + 62);
+    return { activeSceneIndex: -1, totalDurationSec: 0 };
+  }
+
+  const { entry, localTimeSec } = active;
+  const sceneTransition = entry.scene.transition ?? brand.defaultTransition ?? 'fade';
+
+  // Cross-transition: gently fade out the previous scene underneath while incoming scene enters
+  if (entry.sceneIndex > 0 && activePhases.enterProgress < 1 && sceneTransition !== 'none') {
+    const prevEntry = entries[entry.sceneIndex - 1];
+    const prevDur = prevEntry.endSec - prevEntry.startSec;
+    renderSceneLayer(
+      ctx,
+      w,
+      h,
+      topY,
+      bottomLineY,
+      brand,
+      style,
+      palette,
+      prevEntry.scene,
+      prevDur * 0.88,
+      prevDur,
+      assets,
+      {
+        showPen: false,
+        transitionOverride: {
+          transition: 'fade',
+          enterProgress: 1,
+          exitFade: activePhases.enterProgress,
+        },
+      }
+    );
+  }
+
+  renderSceneLayer(
+    ctx,
+    w,
+    h,
+    topY,
+    bottomLineY,
+    brand,
+    style,
+    palette,
+    entry.scene,
+    localTimeSec,
+    activeDur,
+    assets,
+    { showPen: true }
+  );
+
+  // Subtle non-intrusive logo watermark in bottom-left bar preserving exact natural aspect ratio
+  if (
+    brand.showFrameLines &&
+    assets.logoImg &&
+    assets.logoImg.complete &&
+    assets.logoImg.naturalWidth > 0 &&
+    assets.logoImg.naturalHeight > 0 &&
+    entry.scene.layout !== 'logo-top-text-bottom'
+  ) {
+    const minDim = Math.min(w, h);
+    const barInset = Math.round(Math.max(24, w * 0.04));
+    const maxWmH = Math.max(20, Math.min(40, (h - bottomLineY) * 0.62));
+    const ratio = assets.logoImg.naturalWidth / assets.logoImg.naturalHeight;
+    const drawH = maxWmH;
+    const drawW = drawH * ratio;
+    const wmY = (bottomLineY + h) / 2 - drawH / 2;
+    const wmX = Math.max(barInset, Math.round(minDim * 0.035));
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.drawImage(assets.logoImg, wmX, wmY, drawW, drawH);
+    ctx.restore();
   }
 
   return {

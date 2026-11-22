@@ -5,11 +5,78 @@
     --font-ar: "Cairo", "Plus Jakarta Sans", system-ui, sans-serif;
     --font-en: "Plus Jakarta Sans", "Cairo", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --afh-bg-outer: #E2E4F0;
+    --afh-bg-surface: #F6F8FA;
+    --afh-bg-stage: #EDF2F7;
+    --afh-card: #FFFFFF;
+    --afh-border: #CBD5E1;
+    --afh-border-subtle: #E2E8F0;
+    --afh-primary: #2A3890;
+    --afh-text: #2D3748;
+    --afh-accent: #FF6F61;
+    --afh-success: #10B981;
+  }
+
+  html[data-theme="dark"] {
+    --afh-bg-outer: #0B1120;
+    --afh-bg-surface: #111827;
+    --afh-bg-stage: #1E293B;
+    --afh-card: #172033;
+    --afh-border: #334155;
+    --afh-border-subtle: #1E293B;
+    --afh-primary: #60A5FA;
+    --afh-text: #F1F5F9;
+    --afh-accent: #FF6F61;
+    --afh-success: #10B981;
   }
 
   body {
     font-family: var(--font-ar);
+    background-color: var(--afh-bg-outer);
+    color: var(--afh-text);
   }
+}
+
+html[data-theme="dark"] .bg-white {
+  background-color: #172033 !important;
+  color: #F1F5F9;
+}
+
+html[data-theme="dark"] .bg-\[\#F6F8FA\],
+html[data-theme="dark"] .bg-\[\#EDF2F7\],
+html[data-theme="dark"] .bg-\[\#EDF2F7\]\/55 {
+  background-color: #111827 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#E2E4F0\] {
+  background-color: #0B1120 !important;
+}
+
+html[data-theme="dark"] .border-\[\#CBD5E1\],
+html[data-theme="dark"] .border-\[\#E2E8F0\] {
+  border-color: #334155 !important;
+}
+
+html[data-theme="dark"] .text-\[\#2D3748\],
+html[data-theme="dark"] .text-\[\#2D3748\]\/80 {
+  color: #E2E8F0 !important;
+}
+
+html[data-theme="dark"] .text-\[\#2A3890\] {
+  color: #93C5FD !important;
+}
+
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-slate-600 {
+  color: #CBD5E1 !important;
+}
+
+html[data-theme="dark"] input:not([type="range"]),
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select {
+  background-color: #0F172A !important;
+  color: #F1F5F9 !important;
+  border-color: #334155 !important;
 }
 
 .font-mono-tabular {
@@ -21,7 +88,7 @@
   font-family: var(--font-en);
 }
 
-/* Custom subtle scrollbars for studio panels */
+/* Custom subtle scrollbars for AFH Nexus workspace panels */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -30,9 +97,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(15, 43, 70, 0.14);
+  background: rgba(42, 56, 144, 0.18);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 43, 70, 0.28);
+  background: rgba(42, 56, 144, 0.34);
 }

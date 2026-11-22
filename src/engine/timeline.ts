@@ -1,4 +1,10 @@
-import type { AspectRatio, Scene } from '../types/studio';
+import type {
+  AspectRatio,
+  HandActionType,
+  ProjectState,
+  Scene,
+  TransitionType,
+} from '../types/studio';
 
 export interface TimelineEntry {
   sceneIndex: number;
@@ -10,6 +16,8 @@ export interface TimelineEntry {
 export interface ScenePhases {
   /** 0..1 overall progress inside scene */
   rawProgress: number;
+  /** 0..1 entry transition progress at start of scene */
+  enterProgress: number;
   /** 0..1 enter/draw progress of the icon / sketch / logo */
   iconProgress: number;
   /** 0..1 reveal progress of headline */
@@ -76,8 +84,14 @@ export function estimateAutoDurationSec(scene: Scene): number {
   const chars = combinedText.length;
 
   let base = 1.6;
-  if (scene.layout !== 'text-only' && (scene.icon !== 'none' || scene.customStrokes?.length || scene.customImageDataUrl)) {
-    base += 0.9;
+  if (
+    scene.layout !== 'text-only' &&
+    (scene.icon !== 'none' ||
+      scene.customStrokes?.length ||
+      scene.customImageDataUrl ||
+      scene.beforeImageDataUrl)
+  ) {
+    base += scene.imageRevealMode && scene.imageRevealMode !== 'standard' ? 1.2 : 0.9;
   }
   if (scene.callout?.trim()) {
     base += 1.0;
@@ -94,7 +108,16 @@ export function getEffectiveSceneDuration(scene: Scene): number {
   if (scene.autoDuration !== false) {
     return estimateAutoDurationSec(scene);
   }
-  return Math.max(1.5, scene.durationSec || 3.5);
+  return Math.max(1.8, scene.durationSec || 3.5);
+}
+
+export function deleteSceneFromList(scenes: Scene[], sceneId: string): Scene[] {
+  return scenes.filter((s) => s.id !== sceneId);
+}
+
+export function resolveEffectivePenSpeed(scene: Scene, brandPenSpeed = 1.0): number {
+  const raw = scene.penSpeed ?? brandPenSpeed ?? 1.0;
+  return Math.max(0.3, Math.min(3.0, Number.isFinite(raw) ? raw : 1.0));
 }
 
 export function clamp01(v: number): number {
@@ -190,24 +213,29 @@ export function computeScenePhases(
     (scene.icon !== 'none' ||
       scene.layout === 'logo-top-text-bottom' ||
       Boolean(scene.customStrokes && scene.customStrokes.length > 0) ||
-      Boolean(scene.customImageDataUrl));
+      Boolean(scene.customImageDataUrl) ||
+      Boolean(scene.beforeImageDataUrl));
   const hasHeadline = scene.headline.trim().length > 0;
   const hasSubline = scene.subline.trim().length > 0;
   const hasDivider = scene.showDivider;
   const hasCallout = Boolean(scene.callout && scene.callout.trim().length > 0);
 
-  // Exit fade takes final 8% unless holdAtEnd is enabled
-  const exitStart = 0.92;
+  // Entry transition progress over configured transitionDurationSec (default 0.45s)
+  const transDur = Math.max(0.2, Math.min(1.2, scene.transitionDurationSec ?? 0.45));
+  const enterProgress =
+    scene.transition === 'none' ? 1 : clamp01(localTimeSec / Math.min(transDur, safeDur * 0.35));
+
+  // Exit fade takes final portion unless holdAtEnd is enabled
+  const exitWindowRatio = Math.min(0.16, Math.max(0.06, transDur / safeDur));
+  const exitStart = 1 - exitWindowRatio;
   const exitFade =
     !scene.holdAtEnd && rawProgress > exitStart
-      ? clamp01((rawProgress - exitStart) / (1 - exitStart))
+      ? clamp01((rawProgress - exitStart) / Math.max(0.01, 1 - exitStart))
       : 0;
 
-  // Active drawing finishes around 0.72..0.78 depending on penSpeed
-  const drawBudget = Math.max(
-    0.55,
-    Math.min(0.82, 0.75 / Math.max(0.7, Math.min(1.5, penSpeed)))
-  );
+  // Flexible drawing speed (0.3x slow -> 0.90 budget, 1.0x normal -> 0.74, 3.0x fast -> 0.30)
+  const effSpeed = resolveEffectivePenSpeed(scene, penSpeed);
+  const drawBudget = Math.max(0.28, Math.min(0.90, 0.74 / effSpeed));
 
   const iconFirst =
     scene.layout === 'icon-top-text-bottom' || scene.layout === 'logo-top-text-bottom';
@@ -260,6 +288,7 @@ export function computeScenePhases(
 
   return {
     rawProgress,
+    enterProgress,
     iconProgress: progressMap.icon,
     headlineProgress: progressMap.headline,
     sublineProgress: progressMap.subline,
@@ -269,3 +298,82 @@ export function computeScenePhases(
     activeStage,
   };
 }
+
+export interface StoryboardSyncRow {
+  sceneIndex: number;
+  sceneId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  headline: string;
+  subline: string;
+  spokenSegment: string;
+  visualSummary: string;
+  handAction: HandActionType;
+  transition: TransitionType;
+  transitionDurationSec: number;
+  hasAudio: boolean;
+}
+
+export function buildStoryboardSyncPlan(project: ProjectState): StoryboardSyncRow[] {
+  const { entries } = computeTimeline(project.scenes);
+  const defaultTransition = project.brand.defaultTransition ?? 'fade';
+
+  return entries.map((entry) => {
+    const s = entry.scene;
+    let visualSummary = 'نص فقط';
+    if (s.layout !== 'text-only') {
+      if (s.layout === 'logo-top-text-bottom') {
+        visualSummary = 'شعار الهوية + عنصر بصري';
+      } else if (s.beforeImageDataUrl && s.customImageDataUrl) {
+        visualSummary = 'صورة قبل الرسم ← تلوين بعد الرسم';
+      } else if (s.customImageDataUrl) {
+        visualSummary =
+          s.imageRevealMode === 'outline-then-color'
+            ? 'صورة (تخطيط بالرسم ثم تلوين)'
+            : 'صورة مخصصة للمشهد';
+      } else if (s.customStrokes?.length) {
+        visualSummary = `رسمة بالذكاء الاصطناعي: ${s.customSketchLabel || 'مخصصة'}`;
+      } else if (s.icon !== 'none') {
+        visualSummary = `أيقونة خطية (${s.icon})`;
+      }
+    }
+
+    const spokenSegment = (s.syncSegment || s.narration || s.headline || '').trim();
+    const resolvedHandAction: HandActionType =
+      s.handAction && s.handAction !== 'auto'
+        ? s.handAction
+        : s.beforeImageDataUrl || s.imageRevealMode === 'outline-then-color'
+          ? 'sketch-then-color'
+          : s.callout
+            ? 'point-and-highlight'
+            : 'write-and-draw';
+
+    return {
+      sceneIndex: entry.sceneIndex,
+      sceneId: s.id,
+      startSec: entry.startSec,
+      endSec: entry.endSec,
+      durationSec: entry.endSec - entry.startSec,
+      headline: s.headline,
+      subline: s.subline,
+      spokenSegment,
+      visualSummary,
+      handAction: resolvedHandAction,
+      transition: s.transition ?? defaultTransition,
+      transitionDurationSec: s.transitionDurationSec ?? 0.45,
+      hasAudio: Boolean(s.audioBase64),
+    };
+  });
+}
+
+export function formatTimecode(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const secs = Math.floor(rem);
+  const tenths = Math.floor((rem - secs) * 10 + 1e-6);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+

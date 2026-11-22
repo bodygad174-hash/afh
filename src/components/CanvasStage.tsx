@@ -16,9 +16,12 @@ import {
   getEffectiveSceneDuration,
 } from '../engine/timeline';
 import { decodeAudioBase64, formatTimecode } from '../engine/audioUtils';
+import { resolveProjectMusicBuffer } from '../engine/musicLibrary';
 import type { ProjectState } from '../types/studio';
+import type { LayoutMode } from '../utils/layoutMode';
 
 interface CanvasStageProps {
+  layoutMode?: LayoutMode;
   project: ProjectState;
   currentTimeSec: number;
   isPlaying: boolean;
@@ -29,9 +32,12 @@ interface CanvasStageProps {
   onToggleMute: () => void;
   onSelectSceneById: (sceneId: string) => void;
   activeSceneId: string;
+  onAddScene?: () => void;
+  onOpenTemplates?: () => void;
 }
 
 export const CanvasStage: React.FC<CanvasStageProps> = ({
+  layoutMode = 'desktop',
   project,
   currentTimeSec,
   isPlaying,
@@ -42,15 +48,24 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onToggleMute,
   onSelectSceneById,
   activeSceneId,
+  onAddScene,
+  onOpenTemplates,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const sceneImgRef = useRef<HTMLImageElement | null>(null);
+  const beforeImgRef = useRef<HTMLImageElement | null>(null);
   const penImgRef = useRef<HTMLImageElement | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const playedSceneKeyRef = useRef<string | null>(null);
+
+  const musicSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const musicGainRef = useRef<GainNode | null>(null);
+  const musicBufferCacheRef = useRef<{ key: string; buffer: AudioBuffer } | null>(null);
+  const timeRef = useRef<number>(currentTimeSec);
+  timeRef.current = currentTimeSec;
 
   const dims = getCanvasDimensions(
     project.brand.aspectRatio,
@@ -72,11 +87,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     renderWhiteboardFrame(ctx, project, currentTimeSec, {
       logoImg: logoImgRef.current,
       sceneImg: sceneImgRef.current,
+      beforeImg: beforeImgRef.current,
       penImg: penImgRef.current,
     });
   };
 
-  // Load brand logo image
+  // Load brand logo image with automatic fallback
   useEffect(() => {
     if (!project.brand.logoDataUrl) {
       logoImgRef.current = null;
@@ -84,11 +100,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       return;
     }
     const img = new Image();
-    img.src = project.brand.logoDataUrl;
     img.onload = () => {
       logoImgRef.current = img;
       redrawNow();
     };
+    img.onerror = () => {
+      if (!img.src.endsWith('unnamed_85d7f1a0.jpg')) {
+        img.src = '/assets/aistudio/unnamed_85d7f1a0.jpg';
+      }
+    };
+    img.src = project.brand.logoDataUrl;
   }, [project.brand.logoDataUrl]);
 
   // Load custom pen hand image
@@ -122,6 +143,22 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
   }, [activeRenderScene?.customImageDataUrl]);
 
+  // Load active scene before-sketch image
+  useEffect(() => {
+    const url = activeRenderScene?.beforeImageDataUrl;
+    if (!url) {
+      beforeImgRef.current = null;
+      redrawNow();
+      return;
+    }
+    const img = new Image();
+    img.src = url;
+    img.onload = () => {
+      beforeImgRef.current = img;
+      redrawNow();
+    };
+  }, [activeRenderScene?.beforeImageDataUrl]);
+
   // Render frame whenever project or currentTimeSec updates
   useEffect(() => {
     redrawNow();
@@ -136,6 +173,105 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       mounted = false;
     };
   }, []);
+
+  // Cleanup AudioContext on unmount
+  useEffect(() => {
+    return () => {
+      if (activeSourceRef.current) {
+        try {
+          activeSourceRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      if (musicSourceRef.current) {
+        try {
+          musicSourceRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, []);
+
+  // Live update background music volume without interrupting playback
+  useEffect(() => {
+    if (musicGainRef.current) {
+      musicGainRef.current.gain.value = Math.max(0, Math.min(1, project.musicVolume ?? 0.22));
+    }
+  }, [project.musicVolume]);
+
+  // Synchronized background music loop during playback
+  useEffect(() => {
+    const stopMusic = () => {
+      if (musicSourceRef.current) {
+        try {
+          musicSourceRef.current.stop();
+        } catch {
+          // ignore
+        }
+        musicSourceRef.current = null;
+      }
+      musicGainRef.current = null;
+    };
+
+    const trackId = project.musicTrackId || 'none';
+    if (!isPlaying || isMuted || trackId === 'none') {
+      stopMusic();
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          await audioCtxRef.current.resume();
+        }
+
+        const cacheKey = `${trackId}:${project.customMusicDataUrl || ''}`;
+        let buffer: AudioBuffer | null = null;
+        if (musicBufferCacheRef.current?.key === cacheKey) {
+          buffer = musicBufferCacheRef.current.buffer;
+        } else {
+          buffer = await resolveProjectMusicBuffer(audioCtxRef.current, project);
+          if (buffer) {
+            musicBufferCacheRef.current = { key: cacheKey, buffer };
+          }
+        }
+        if (cancelled || !buffer) return;
+
+        stopMusic();
+        const gain = audioCtxRef.current.createGain();
+        gain.gain.value = Math.max(0, Math.min(1, project.musicVolume ?? 0.22));
+        const src = audioCtxRef.current.createBufferSource();
+        src.buffer = buffer;
+        src.loop = true;
+        src.connect(gain);
+        gain.connect(audioCtxRef.current.destination);
+
+        const offset = buffer.duration > 0 ? timeRef.current % buffer.duration : 0;
+        src.start(0, Math.max(0, offset));
+        musicSourceRef.current = src;
+        musicGainRef.current = gain;
+      } catch {
+        // ignore background music preview errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      stopMusic();
+    };
+  }, [isPlaying, isMuted, project.musicTrackId, project.customMusicDataUrl]);
 
   // Synchronized Web Audio voiceover playback while playing
   useEffect(() => {
@@ -224,19 +360,107 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     }
   };
 
+  if (layoutMode === 'mobile') {
+    return (
+      <section
+        aria-label="منصة معاينة الفيديو"
+        data-testid="mobile-preview-stage"
+        className="shrink-0 bg-[#E2E4F0] border-b border-[#CBD5E1] px-3 py-2 space-y-2"
+      >
+        <div className="flex items-center justify-center w-full overflow-hidden">
+          <div
+            style={{ aspectRatio: `${dims.width} / ${dims.height}` }}
+            className={`bg-white rounded-xl border border-[#CBD5E1] shadow-xs overflow-hidden max-w-full ${
+              isPortraitOrTall ? 'h-[188px] w-auto' : 'w-full max-w-[330px] max-h-[168px]'
+            }`}
+          >
+            <canvas
+              ref={canvasRef}
+              width={dims.width}
+              height={dims.height}
+              data-testid="whiteboard-canvas"
+              data-aspect={project.brand.aspectRatio}
+              data-dimensions={`${dims.width}x${dims.height}`}
+              data-style={project.brand.videoStyle || 'whiteboard'}
+              data-playing={isPlaying ? 'true' : 'false'}
+              data-scene-index={currentSceneIdx}
+              className="w-full h-full block"
+            />
+          </div>
+        </div>
+
+        {/* Essential Mobile Transport Bar */}
+        <div className="bg-white border border-[#CBD5E1] rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={entries.length === 0}
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? 'إيقاف المعاينة' : 'تشغيل المعاينة'}
+            className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] px-2.5 rounded-lg bg-[#2A3890] hover:bg-[#1F2B73] disabled:opacity-40 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+          </button>
+
+          <label htmlFor="timeline-scrubber" className="sr-only">
+            شريط تمرير زمن الفيديو
+          </label>
+          <input
+            id="timeline-scrubber"
+            type="range"
+            min={0}
+            max={Math.max(0.1, totalDurationSec)}
+            step={0.05}
+            disabled={entries.length === 0}
+            value={entries.length === 0 ? 0 : Math.min(currentTimeSec, totalDurationSec)}
+            onChange={(e) => {
+              playedSceneKeyRef.current = null;
+              onTimeChange(Number(e.target.value));
+            }}
+            dir="ltr"
+            className="flex-1 min-w-0 accent-[#FF6F61] cursor-pointer disabled:opacity-40"
+          />
+
+          <span
+            data-testid="timecode-display"
+            dir="ltr"
+            className="font-mono-tabular text-[11px] font-semibold text-[#2A3890] shrink-0"
+          >
+            {formatTimecode(entries.length === 0 ? 0 : currentTimeSec)} / {formatTimecode(totalDurationSec)}
+          </span>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={isMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
+            className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:text-[#2A3890] hover:bg-[#F6F8FA] transition-colors shrink-0 cursor-pointer"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4 text-[#FF6F61]" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="منصة معاينة الفيديو"
-      className="flex-1 flex flex-col min-w-0 bg-[#EDF2F7] p-4 lg:p-6 overflow-y-auto"
+      data-testid={layoutMode === 'tablet' ? 'tablet-preview-stage' : 'desktop-preview-stage'}
+      className={`flex-1 flex flex-col min-w-0 bg-[#E2E4F0] overflow-y-auto ${
+        layoutMode === 'tablet' ? 'p-4' : 'p-4 lg:p-6'
+      }`}
     >
       {/* Dynamic-Aspect Video Stage */}
       <div className="flex-1 flex items-center justify-center min-h-[240px] w-full overflow-hidden">
         <div
           style={{ aspectRatio: `${dims.width} / ${dims.height}` }}
-          className={`bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden max-w-full ${
+          className={`bg-white rounded-xl border border-[#CBD5E1] shadow-sm overflow-hidden max-w-full ${
             isPortraitOrTall
-              ? 'h-[420px] sm:h-[480px] lg:h-[calc(100vh-235px)] max-h-[680px] w-auto'
-              : 'w-full max-w-[920px] max-h-[calc(100vh-245px)]'
+              ? layoutMode === 'tablet'
+                ? 'h-[calc(100vh-275px)] max-h-[560px] w-auto'
+                : 'h-[420px] sm:h-[480px] lg:h-[calc(100vh-235px)] max-h-[680px] w-auto'
+              : layoutMode === 'tablet'
+                ? 'w-full max-w-[680px] max-h-[calc(100vh-275px)]'
+                : 'w-full max-w-[920px] max-h-[calc(100vh-245px)]'
           }`}
         >
           <canvas
@@ -255,13 +479,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Transport & Timeline Controls */}
-      <div className="mt-4 w-full max-w-[920px] mx-auto bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+      <div className="mt-4 w-full max-w-[920px] mx-auto bg-white border border-[#CBD5E1] rounded-xl p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={entries.length === 0}
               onClick={onTogglePlay}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F2B46] hover:bg-[#13879A] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2A3890] hover:bg-[#1F2B73] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isPlaying ? (
                 <>
@@ -278,9 +503,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
             <button
               type="button"
+              disabled={entries.length === 0}
               onClick={onRestart}
               aria-label="إعادة التشغيل من البداية"
-              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0F2B46] hover:bg-slate-50 transition-colors cursor-pointer"
+              className="p-2 rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:text-[#2A3890] hover:bg-[#F6F8FA] disabled:opacity-40 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -289,8 +515,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               type="button"
               onClick={handlePrevScene}
               aria-label="المشهد السابق"
-              disabled={currentSceneIdx === 0}
-              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0F2B46] hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer"
+              disabled={entries.length === 0 || currentSceneIdx === 0}
+              className="p-2 rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:text-[#2A3890] hover:bg-[#F6F8FA] disabled:opacity-40 transition-colors cursor-pointer"
             >
               <SkipForward className="w-4 h-4" />
             </button>
@@ -299,8 +525,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               type="button"
               onClick={handleNextScene}
               aria-label="المشهد التالي"
-              disabled={currentSceneIdx >= entries.length - 1}
-              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0F2B46] hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer"
+              disabled={entries.length === 0 || currentSceneIdx >= entries.length - 1}
+              className="p-2 rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:text-[#2A3890] hover:bg-[#F6F8FA] disabled:opacity-40 transition-colors cursor-pointer"
             >
               <SkipBack className="w-4 h-4" />
             </button>
@@ -316,13 +542,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               min={0}
               max={Math.max(0.1, totalDurationSec)}
               step={0.05}
-              value={Math.min(currentTimeSec, totalDurationSec)}
+              disabled={entries.length === 0}
+              value={entries.length === 0 ? 0 : Math.min(currentTimeSec, totalDurationSec)}
               onChange={(e) => {
                 playedSceneKeyRef.current = null;
                 onTimeChange(Number(e.target.value));
               }}
               dir="ltr"
-              className="w-full accent-[#13879A] cursor-pointer"
+              className="w-full accent-[#FF6F61] cursor-pointer disabled:opacity-40"
             />
           </div>
 
@@ -330,51 +557,77 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             <span
               data-testid="timecode-display"
               dir="ltr"
-              className="font-mono-tabular text-xs font-semibold text-[#0F2B46]"
+              className="font-mono-tabular text-xs font-semibold text-[#2A3890]"
             >
-              {formatTimecode(currentTimeSec)} / {formatTimecode(totalDurationSec)}
+              {formatTimecode(entries.length === 0 ? 0 : currentTimeSec)} / {formatTimecode(totalDurationSec)}
             </span>
 
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={isMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
-              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-[#0F2B46] hover:bg-slate-50 transition-colors cursor-pointer"
+              className="p-2 rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:text-[#2A3890] hover:bg-[#F6F8FA] transition-colors cursor-pointer"
             >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {isMuted ? <VolumeX className="w-4 h-4 text-[#FF6F61]" /> : <Volume2 className="w-4 h-4" />}
             </button>
           </div>
         </div>
 
         <div className="flex items-stretch gap-1 h-8" dir="rtl">
-          {entries.map((entry, idx) => {
-            const widthPct =
-              totalDurationSec > 0
-                ? ((entry.endSec - entry.startSec) / totalDurationSec) * 100
-                : 100 / Math.max(1, entries.length);
-            const isActive = entry.scene.id === activeSceneId || idx === currentSceneIdx;
-            const effDur = getEffectiveSceneDuration(entry.scene);
-            return (
-              <button
-                key={entry.scene.id}
-                type="button"
-                style={{ width: `${widthPct}%` }}
-                onClick={() => {
-                  playedSceneKeyRef.current = null;
-                  onTimeChange(entry.startSec + effDur * 0.55);
-                  onSelectSceneById(entry.scene.id);
-                }}
-                className={`rounded-md px-2 text-[11px] font-medium truncate border transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#13879A]/15 border-[#13879A] text-[#0F2B46]'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-                title={`${idx + 1}. ${entry.scene.headline || entry.scene.subline}`}
-              >
-                {String(idx + 1).padStart(2, '0')} · {entry.scene.headline || entry.scene.subline || 'مشهد'}
-              </button>
-            );
-          })}
+          {entries.length === 0 ? (
+            <div className="w-full rounded-md bg-[#F6F8FA] border border-dashed border-[#CBD5E1] px-3 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+              <span>المشروع فارغ حالياً (0 مشاهد)</span>
+              <div className="flex items-center gap-3">
+                {onAddScene && (
+                  <button
+                    type="button"
+                    onClick={onAddScene}
+                    className="font-semibold text-[#2A3890] hover:text-[#FF6F61] cursor-pointer whitespace-nowrap"
+                  >
+                    + إضافة مشهد
+                  </button>
+                )}
+                {onOpenTemplates && (
+                  <button
+                    type="button"
+                    onClick={onOpenTemplates}
+                    className="font-semibold text-[#2D3748] hover:text-[#2A3890] cursor-pointer whitespace-nowrap"
+                  >
+                    اختر قالباً جاهزاً
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            entries.map((entry, idx) => {
+              const widthPct =
+                totalDurationSec > 0
+                  ? ((entry.endSec - entry.startSec) / totalDurationSec) * 100
+                  : 100 / Math.max(1, entries.length);
+              const isActive = entry.scene.id === activeSceneId || idx === currentSceneIdx;
+              const effDur = getEffectiveSceneDuration(entry.scene);
+              return (
+                <button
+                  key={entry.scene.id}
+                  type="button"
+                  style={{ width: `${widthPct}%` }}
+                  onClick={() => {
+                    playedSceneKeyRef.current = null;
+                    onTimeChange(entry.startSec + effDur * 0.55);
+                    onSelectSceneById(entry.scene.id);
+                  }}
+                  className={`rounded-md px-2 text-[11px] font-medium truncate border transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#2A3890]/10 border-[#FF6F61] text-[#2A3890] font-semibold'
+                      : 'bg-[#F6F8FA] border-[#E2E8F0] text-[#2D3748] hover:bg-[#EDF2F7]'
+                  }`}
+                  title={`${idx + 1}. ${entry.scene.headline || entry.scene.subline}`}
+                >
+                  {String(idx + 1).padStart(2, '0')} · {entry.scene.headline || entry.scene.subline || 'مشهد'}
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
     </section>
