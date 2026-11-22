@@ -1,22 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
-  Check,
-  Clapperboard,
-  Clock,
+  Bell,
+  CheckCheck,
   Cloud,
   Download,
-  FileText,
-  HelpCircle,
-  Image as ImageIcon,
-  MessageSquare,
+  LogIn,
+  LogOut,
+  Menu,
+  Moon,
+  Palette,
   Plus,
   Settings,
-  Share2,
+  Sun,
+  Trash2,
+  User as UserIcon,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
-import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_BANNER_PATH } from '../data/presets';
-import type { AIModelInfo, AspectRatio, WorkspaceSection } from '../types/studio';
+import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_LOGO_PATH } from '../data/presets';
+import type { AIModelInfo, AppSettings, WorkspaceNotification, WorkspaceSection } from '../types/studio';
 import type { LayoutMode } from '../utils/layoutMode';
-import { PWAInstallButton } from './PWAInstallModal';
 
 export type WorkspaceView = WorkspaceSection;
 
@@ -25,117 +29,379 @@ interface TopBarProps {
   workspaceView?: WorkspaceSection;
   onChangeWorkspaceView?: (view: WorkspaceSection) => void;
   onNewChat: () => void;
-  activeChatTitle?: string;
-  isTemporaryChat?: boolean;
-  onToggleTemporaryChat?: () => void;
-  onShareChat?: () => void;
   models?: AIModelInfo[];
   selectedModel?: string;
   onChangeModel?: (modelId: string) => void;
+  theme: AppSettings['theme'];
+  onToggleTheme: () => void;
+  notifications: WorkspaceNotification[];
+  onMarkAllNotificationsRead: () => void;
+  onClearNotifications: () => void;
+  user: User | null;
+  onSignIn: () => Promise<User | null>;
+  onSignOut: () => Promise<void>;
   onOpenSettings: () => void;
-  onOpenHelp: () => void;
-  onOpenTemplates: () => void;
-  onOpenReference: () => void;
-  onOpenPromptExport: () => void;
-  onResetProject: () => void;
   onOpenExport: () => void;
-  onOpenInstallApp: () => void;
   onOpenCloudProjects: () => void;
-  isSignedIn?: boolean;
-  totalDurationSec: number;
+  onOpenMobileDrawer?: () => void;
+  brandLogoDataUrl?: string;
   sceneCount: number;
-  aspectRatio: AspectRatio;
-  customWidth?: number;
-  customHeight?: number;
 }
+
+const WORKSPACE_TITLES: Record<WorkspaceSection, string> = {
+  chat: 'المحادثة الذكية',
+  images: 'إنشاء الصور بالذكاء الاصطناعي',
+  production: 'استوديو الفيديو والمشاهد',
+};
 
 export const TopBar: React.FC<TopBarProps> = ({
   layoutMode = 'desktop',
   workspaceView = 'chat',
   onChangeWorkspaceView,
   onNewChat,
-  isTemporaryChat = false,
-  onToggleTemporaryChat,
-  onShareChat,
   models = [],
   selectedModel = 'gemini-4-hydrogen',
   onChangeModel,
+  theme,
+  onToggleTheme,
+  notifications,
+  onMarkAllNotificationsRead,
+  onClearNotifications,
+  user,
+  onSignIn,
+  onSignOut,
   onOpenSettings,
-  onOpenHelp,
-  onOpenTemplates,
-  onOpenReference,
-  onOpenPromptExport,
-  onResetProject,
   onOpenExport,
-  onOpenInstallApp,
   onOpenCloudProjects,
-  isSignedIn = false,
+  onOpenMobileDrawer,
+  brandLogoDataUrl,
   sceneCount,
 }) => {
-  const [bannerSrc, setBannerSrc] = useState(OFFICIAL_AFH_BANNER_PATH);
-  const [sharedCopied, setSharedCopied] = useState(false);
+  const [logoSrc, setLogoSrc] = useState(brandLogoDataUrl || OFFICIAL_AFH_LOGO_PATH);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
 
-  const handleShare = () => {
-    onShareChat?.();
-    setSharedCopied(true);
-    setTimeout(() => setSharedCopied(false), 1800);
-  };
+  const notifRef = useRef<HTMLDivElement | null>(null);
+  const accountRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false);
+      }
+      if (accountRef.current && !accountRef.current.contains(target)) {
+        setAccountOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const isDarkActive =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+  const effectiveLogo = brandLogoDataUrl || logoSrc;
+
+  const renderUtilityControls = (compact = false) => (
+    <div className="flex items-center gap-1.5 shrink-0">
+      {/* Real Browser Online/Offline Status */}
+      {!compact && (
+        <div
+          data-testid="connection-status"
+          aria-label={isOnline ? 'متصل بالإنترنت' : 'غير متصل بالإنترنت'}
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
+            isOnline
+              ? 'border-[#10B981]/30 bg-[#10B981]/10 text-[#047857] dark:text-[#34D399]'
+              : 'border-amber-400/50 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+          }`}
+        >
+          {isOnline ? (
+            <Wifi className="w-3.5 h-3.5 text-[#10B981]" />
+          ) : (
+            <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+          )}
+          <span>{isOnline ? 'متصل' : 'غير متصل'}</span>
+        </div>
+      )}
+
+      {/* Light/Dark Theme Toggle */}
+      <button
+        type="button"
+        data-testid="theme-toggle-btn"
+        onClick={onToggleTheme}
+        aria-label={isDarkActive ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
+        title={isDarkActive ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
+        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 hover:border-[#13879A] cursor-pointer transition-colors"
+      >
+        {isDarkActive ? <Sun className="w-4 h-4 text-[#00BFB2]" /> : <Moon className="w-4 h-4" />}
+      </button>
+
+      {/* Notifications Bell & Popover */}
+      <div className="relative" ref={notifRef}>
+        <button
+          type="button"
+          data-testid="notifications-btn"
+          onClick={() => {
+            setNotifOpen((o) => !o);
+            setAccountOpen(false);
+          }}
+          aria-label="الإشعارات"
+          aria-expanded={notifOpen}
+          className="relative min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-slate-200 hover:border-[#13879A] cursor-pointer transition-colors"
+        >
+          <Bell className="w-4 h-4" />
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FF6F61] text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
+        </button>
+
+        {notifOpen && (
+          <div
+            role="dialog"
+            aria-label="إشعارات مساحة العمل"
+            className="absolute end-0 mt-2 w-72 sm:w-80 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] shadow-xl z-50 overflow-hidden"
+          >
+            <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] dark:border-slate-700 flex items-center justify-between gap-2 bg-[#F6F8FA] dark:bg-slate-900/60">
+              <span className="text-xs font-extrabold text-[#2A3890] dark:text-sky-300">
+                الإشعارات ({notifications.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onMarkAllNotificationsRead}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#13879A] hover:underline cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    <span>تحديد كمقروء</span>
+                  </button>
+                )}
+                {notifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearNotifications}
+                    aria-label="مسح الإشعارات"
+                    className="p-1 text-slate-400 hover:text-red-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="max-h-64 overflow-y-auto divide-y divide-[#E2E8F0] dark:divide-slate-800">
+              {notifications.length === 0 ? (
+                <p className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                  لا توجد إشعارات جديدة حالياً.
+                </p>
+              ) : (
+                notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`p-3 space-y-0.5 text-xs ${
+                      n.read ? 'opacity-75' : 'bg-[#2A3890]/5 dark:bg-[#13879A]/10'
+                    }`}
+                  >
+                    <p className="font-bold text-[#2A3890] dark:text-slate-100">{n.title}</p>
+                    <p className="text-[11px] text-[#2D3748] dark:text-slate-300 leading-relaxed">
+                      {n.message}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* User Account Avatar & Dropdown */}
+      <div className="relative" ref={accountRef}>
+        <button
+          type="button"
+          data-testid="account-menu-btn"
+          onClick={() => {
+            setAccountOpen((o) => !o);
+            setNotifOpen(false);
+          }}
+          aria-label="حساب المستخدم"
+          aria-expanded={accountOpen}
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 hover:border-[#13879A] cursor-pointer transition-colors"
+        >
+          {user?.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt={user.displayName || 'الحساب'}
+              referrerPolicy="no-referrer"
+              className="w-6 h-6 rounded-full object-cover"
+            />
+          ) : (
+            <span className="w-6 h-6 rounded-full bg-[#2A3890] text-white text-[11px] font-bold flex items-center justify-center">
+              {user ? (user.displayName || user.email || 'A').charAt(0).toUpperCase() : <UserIcon className="w-3.5 h-3.5" />}
+            </span>
+          )}
+          {!compact && (
+            <span className="hidden lg:inline text-xs font-bold text-[#2D3748] dark:text-slate-200 max-w-[110px] truncate">
+              {user ? user.displayName || 'حسابي' : 'الحساب'}
+            </span>
+          )}
+        </button>
+
+        {accountOpen && (
+          <div
+            role="menu"
+            aria-label="قائمة الحساب"
+            className="absolute end-0 mt-2 w-60 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] shadow-xl z-50 overflow-hidden divide-y divide-[#E2E8F0] dark:divide-slate-700"
+          >
+            <div className="p-3 bg-[#F6F8FA] dark:bg-slate-900/60">
+              {user ? (
+                <div className="space-y-0.5">
+                  <p className="text-xs font-extrabold text-[#2A3890] dark:text-sky-300 truncate">
+                    {user.displayName || 'مستخدم AFH AI'}
+                  </p>
+                  <p dir="ltr" className="text-[11px] text-slate-600 dark:text-slate-400 truncate text-right">
+                    {user.email}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs font-semibold text-[#2D3748] dark:text-slate-300">
+                  وضع محلي — سجّل الدخول للمزامنة السحابية
+                </p>
+              )}
+            </div>
+
+            <div className="p-1.5 space-y-0.5 text-xs">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAccountOpen(false);
+                  onOpenCloudProjects();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2D3748] dark:text-slate-200 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-semibold cursor-pointer"
+              >
+                <Cloud className="w-4 h-4 text-[#13879A]" />
+                <span>المشاريع السحابية</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAccountOpen(false);
+                  onOpenSettings();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2D3748] dark:text-slate-200 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-semibold cursor-pointer"
+              >
+                <Palette className="w-4 h-4 text-[#FF6F61]" />
+                <span>الهوية والمظهر</span>
+              </button>
+              {user ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 font-semibold cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountOpen(false);
+                    onSignIn();
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2A3890] dark:text-sky-300 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-bold cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4 text-[#10B981]" />
+                  <span>تسجيل الدخول بحساب Google</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   if (layoutMode === 'mobile') {
     return (
       <header
         data-testid="topbar-mobile"
-        className="h-[54px] px-2.5 bg-white border-b border-[#CBD5E1] flex items-center justify-between gap-1.5 shrink-0"
+        className="h-[54px] px-2.5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-1.5 shrink-0"
       >
-        <a
-          href="#top"
-          onClick={(e) => e.preventDefault()}
-          className="inline-flex items-center gap-1.5 text-sm font-extrabold tracking-tight text-[#2A3890] whitespace-nowrap shrink-0"
-        >
-          <img
-            src={bannerSrc}
-            alt="AFH Nexus"
-            onError={() => setBannerSrc(FALLBACK_AFH_LOGO_PATH)}
-            className="h-[22px] w-auto object-contain shrink-0"
-          />
-          <span dir="ltr" className="hidden min-[360px]:inline text-xs font-extrabold text-[#2A3890]">
-            AFH Nexus
-          </span>
-        </a>
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onOpenMobileDrawer && (
+            <button
+              type="button"
+              onClick={onOpenMobileDrawer}
+              aria-label="فتح سجل المحادثات"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          )}
+
+          <a
+            href="#top"
+            onClick={(e) => e.preventDefault()}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <img
+              src={effectiveLogo}
+              alt="AFH AI"
+              onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
+              className="h-8 w-12 object-contain shrink-0 rounded-lg bg-white p-0.5"
+            />
+            <span dir="ltr" className="text-xs font-extrabold text-[#2A3890] dark:text-white">
+              AFH AI
+            </span>
+          </a>
+        </div>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={onNewChat}
             aria-label="محادثة جديدة"
-            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] text-[#2A3890] cursor-pointer"
+            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 cursor-pointer"
           >
             <Plus className="w-4 h-4 text-[#FF6F61]" />
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="الإعدادات"
-            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] text-[#2A3890] cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenCloudProjects}
-            aria-label="حسابي ومشاريعي"
-            className="inline-flex items-center gap-1 min-h-[38px] px-2 text-[11px] font-semibold text-[#2D3748] bg-[#F6F8FA] border border-[#CBD5E1] rounded-lg cursor-pointer"
-          >
-            <Cloud className={`w-3.5 h-3.5 ${isSignedIn ? 'text-[#10B981]' : 'text-[#2A3890]'}`} />
-            <span>مشاريعي</span>
-          </button>
+          {renderUtilityControls(true)}
 
           <button
             type="button"
             onClick={onOpenExport}
-            className="inline-flex items-center gap-1 min-h-[38px] px-2.5 text-[11px] font-semibold text-white bg-[#2A3890] rounded-lg cursor-pointer"
+            aria-label="تصدير الفيديو"
+            style={{ backgroundColor: 'var(--afh-royal)' }}
+            className="inline-flex items-center gap-1 min-h-[36px] px-2.5 text-[11px] font-bold text-white rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>تصدير</span>
@@ -149,84 +415,68 @@ export const TopBar: React.FC<TopBarProps> = ({
     return (
       <header
         data-testid="topbar-tablet"
-        className="h-14 px-3.5 bg-white border-b border-[#CBD5E1] flex items-center justify-between gap-2 shrink-0"
+        className="h-14 px-3.5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-2 shrink-0"
       >
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <a
             href="#top"
             onClick={(e) => e.preventDefault()}
-            className="inline-flex items-center gap-1.5 text-base font-extrabold tracking-tight text-[#2A3890] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
           >
             <img
-              src={bannerSrc}
-              alt="AFH Nexus"
-              onError={() => setBannerSrc(FALLBACK_AFH_LOGO_PATH)}
-              className="h-6 w-auto object-contain shrink-0"
+              src={effectiveLogo}
+              alt="AFH AI"
+              onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
+              className="h-8 w-12 object-contain shrink-0 rounded-lg bg-white p-0.5"
             />
-            <span dir="ltr" className="text-xs font-extrabold text-[#2A3890]">
-              AFH Nexus
+            <span dir="ltr" className="text-sm font-extrabold text-[#2A3890] dark:text-white">
+              AFH AI
             </span>
           </a>
 
           {onChangeWorkspaceView && (
-            <div className="flex items-center gap-1 p-0.5 bg-[#EDF2F7] rounded-lg border border-[#E2E8F0]">
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('chat')}
-                className={`inline-flex items-center gap-1 min-h-[34px] px-2 text-xs font-bold rounded-md cursor-pointer ${
-                  workspaceView === 'chat' ? 'bg-white text-[#2A3890] shadow-xs' : 'text-[#2D3748]/80'
-                }`}
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-[#FF6F61]" />
-                <span>المحادثة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('images')}
-                className={`inline-flex items-center gap-1 min-h-[34px] px-2 text-xs font-bold rounded-md cursor-pointer ${
-                  workspaceView === 'images' ? 'bg-white text-[#2A3890] shadow-xs' : 'text-[#2D3748]/80'
-                }`}
-              >
-                <ImageIcon className="w-3.5 h-3.5 text-[#FF6F61]" />
-                <span>الصور</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('production')}
-                className={`inline-flex items-center gap-1 min-h-[34px] px-2 text-xs font-bold rounded-md cursor-pointer ${
-                  workspaceView === 'production'
-                    ? 'bg-white text-[#2A3890] shadow-xs'
-                    : 'text-[#2D3748]/80'
-                }`}
-              >
-                <Clapperboard className="w-3.5 h-3.5 text-[#FF6F61]" />
-                <span>الفيديو ({sceneCount})</span>
-              </button>
+            <div className="flex items-center gap-1 p-0.5 bg-[#EDF2F7] dark:bg-slate-800 rounded-lg border border-[#E2E8F0] dark:border-slate-700">
+              {(
+                [
+                  { id: 'chat', label: 'المحادثة' },
+                  { id: 'images', label: 'الصور' },
+                  { id: 'production', label: `الفيديو (${sceneCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onChangeWorkspaceView(tab.id)}
+                  className={`min-h-[32px] px-2.5 text-xs font-bold rounded-md cursor-pointer ${
+                    workspaceView === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
+                      : 'text-[#2D3748] dark:text-slate-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {renderUtilityControls(false)}
+
           <button
             type="button"
             onClick={onOpenSettings}
             aria-label="الإعدادات"
-            className="p-2 rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] text-[#2A3890] cursor-pointer"
+            className="p-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-slate-200 cursor-pointer"
           >
             <Settings className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={onOpenCloudProjects}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 text-xs font-semibold text-[#2D3748] bg-[#F6F8FA] border border-[#CBD5E1] rounded-lg cursor-pointer"
-          >
-            <Cloud className={`w-4 h-4 ${isSignedIn ? 'text-[#10B981]' : 'text-[#2A3890]'}`} />
-            <span>{isSignedIn ? 'مشاريعي · متصل' : 'مشاريعي'}</span>
-          </button>
+
           <button
             type="button"
             onClick={onOpenExport}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-white bg-[#2A3890] rounded-lg cursor-pointer"
+            style={{ backgroundColor: 'var(--afh-royal)' }}
+            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 text-xs font-bold text-white rounded-lg cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>تصدير</span>
@@ -237,207 +487,55 @@ export const TopBar: React.FC<TopBarProps> = ({
   }
 
   return (
-    <header data-testid="topbar-desktop" className="bg-white border-b border-[#CBD5E1] shrink-0">
-      <div className="h-[60px] px-4 flex items-center justify-between gap-2.5">
-        {/* Zone 1: Brand + Workspace Switcher */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <a
-            href="#top"
-            onClick={(e) => e.preventDefault()}
-            className="inline-flex items-center gap-2 text-base font-extrabold tracking-tight text-[#2A3890] whitespace-nowrap shrink-0"
+    <header
+      data-testid="topbar-desktop"
+      className="h-[58px] px-5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-4 shrink-0"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <h1 className="text-sm font-extrabold text-[#2A3890] dark:text-white truncate">
+          {WORKSPACE_TITLES[workspaceView]}
+        </h1>
+
+        {models.length > 0 && onChangeModel && workspaceView === 'chat' && (
+          <select
+            aria-label="اختيار نموذج الذكاء الاصطناعي"
+            value={selectedModel}
+            onChange={(e) => onChangeModel(e.target.value)}
+            dir="ltr"
+            className="max-w-[240px] rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-[#2A3890] dark:text-sky-300 focus:border-[#13879A] focus:outline-none cursor-pointer"
           >
-            <img
-              src={bannerSrc}
-              alt="AFH Nexus"
-              onError={() => setBannerSrc(FALLBACK_AFH_LOGO_PATH)}
-              className="h-7 w-auto object-contain shrink-0"
-            />
-            <span dir="ltr" className="text-sm font-extrabold text-[#2A3890]">
-              AFH Nexus
-            </span>
-          </a>
+            {models
+              .filter((m) => m.capabilities.includes('chat'))
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+          </select>
+        )}
+      </div>
 
-          {onChangeWorkspaceView && (
-            <div className="flex items-center gap-1 p-1 bg-[#EDF2F7] rounded-lg border border-[#E2E8F0]">
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('chat')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  workspaceView === 'chat'
-                    ? 'bg-white text-[#2A3890] shadow-xs'
-                    : 'text-[#2D3748]/80 hover:text-[#2A3890]'
-                }`}
-              >
-                <MessageSquare
-                  className={`w-3.5 h-3.5 ${workspaceView === 'chat' ? 'text-[#FF6F61]' : 'text-[#2A3890]'}`}
-                />
-                <span>المحادثة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('images')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  workspaceView === 'images'
-                    ? 'bg-white text-[#2A3890] shadow-xs'
-                    : 'text-[#2D3748]/80 hover:text-[#2A3890]'
-                }`}
-              >
-                <ImageIcon
-                  className={`w-3.5 h-3.5 ${workspaceView === 'images' ? 'text-[#FF6F61]' : 'text-[#2A3890]'}`}
-                />
-                <span>الصور</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeWorkspaceView('production')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  workspaceView === 'production'
-                    ? 'bg-white text-[#2A3890] shadow-xs'
-                    : 'text-[#2D3748]/80 hover:text-[#2A3890]'
-                }`}
-              >
-                <Clapperboard
-                  className={`w-3.5 h-3.5 ${workspaceView === 'production' ? 'text-[#FF6F61]' : 'text-[#2A3890]'}`}
-                />
-                <span>الفيديو والمشاهد ({sceneCount})</span>
-              </button>
-            </div>
-          )}
-        </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {renderUtilityControls(false)}
 
-        {/* Zone 2: Model selector + Quick utility actions */}
-        <div className="flex items-center gap-2 min-w-0">
-          {models.length > 0 && onChangeModel && (
-            <select
-              aria-label="اختيار نموذج الذكاء الاصطناعي"
-              value={selectedModel}
-              onChange={(e) => onChangeModel(e.target.value)}
-              dir="ltr"
-              className="hidden xl:block max-w-[258px] rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] px-2.5 py-1.5 text-[11px] font-semibold text-[#2A3890] focus:border-[#FF6F61] focus:outline-none cursor-pointer"
-            >
-              {models
-                .filter((m) => m.capabilities.includes('chat'))
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-            </select>
-          )}
+        <button
+          type="button"
+          onClick={onOpenCloudProjects}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#2D3748] dark:text-slate-200 bg-[#F6F8FA] dark:bg-slate-800 hover:bg-[#EDF2F7] dark:hover:bg-slate-700 border border-[#CBD5E1] dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+        >
+          <Cloud className={`w-4 h-4 ${user ? 'text-[#10B981]' : 'text-[#13879A]'}`} />
+          <span>{user ? 'مشاريعي · متصل' : 'مشاريعي'}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={onNewChat}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-xs font-semibold text-[#2A3890] cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#FF6F61]" />
-            <span>محادثة جديدة</span>
-          </button>
-
-          {onToggleTemporaryChat && (
-            <button
-              type="button"
-              onClick={onToggleTemporaryChat}
-              aria-pressed={isTemporaryChat}
-              title="محادثة مؤقتة لا تُحفظ في السجل"
-              className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                isTemporaryChat
-                  ? 'border-[#FF6F61] bg-[#FF6F61]/12 text-[#2A3890]'
-                  : 'border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-[#2D3748]'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 text-[#FF6F61]" />
-              <span>{isTemporaryChat ? 'مؤقتة (مفعّل)' : 'مؤقتة'}</span>
-            </button>
-          )}
-
-          <nav aria-label="أدوات سريعة" className="hidden 2xl:flex items-center gap-3 text-xs font-medium text-[#2D3748]">
-            <button
-              type="button"
-              onClick={onOpenTemplates}
-              className="hover:text-[#2A3890] cursor-pointer whitespace-nowrap"
-            >
-              القوالب
-            </button>
-            <button
-              type="button"
-              onClick={onOpenReference}
-              className="hover:text-[#2A3890] cursor-pointer whitespace-nowrap"
-            >
-              المرجع
-            </button>
-            <button
-              type="button"
-              onClick={onOpenPromptExport}
-              className="inline-flex items-center gap-1 hover:text-[#2A3890] cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#FF6F61]" />
-              <span>برومبت المشروع</span>
-            </button>
-            <button
-              type="button"
-              onClick={onResetProject}
-              className="hover:text-red-700 cursor-pointer whitespace-nowrap"
-            >
-              تصفير
-            </button>
-          </nav>
-        </div>
-
-        {/* Zone 3: Share + Settings + Help + Cloud Projects + Export */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleShare}
-            aria-label="مشاركة المحادثة"
-            title="نسخ ملخص المحادثة للمشاركة"
-            className="p-2 rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] hover:border-[#FF6F61] text-[#2A3890] cursor-pointer"
-          >
-            {sharedCopied ? <Check className="w-4 h-4 text-[#10B981]" /> : <Share2 className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="الإعدادات"
-            title="إعدادات AFH Nexus"
-            className="p-2 rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] hover:border-[#FF6F61] text-[#2A3890] cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenHelp}
-            aria-label="المساعدة والدعم"
-            title="المساعدة والدعم"
-            className="hidden xl:inline-flex p-2 rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] hover:border-[#FF6F61] text-[#2A3890] cursor-pointer"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenCloudProjects}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#2D3748] bg-[#F6F8FA] hover:bg-[#EDF2F7] border border-[#CBD5E1] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Cloud className={`w-4 h-4 ${isSignedIn ? 'text-[#10B981]' : 'text-[#2A3890]'}`} />
-            <span>{isSignedIn ? 'مشاريعي · متصل' : 'مشاريعي'}</span>
-          </button>
-
-          <div className="hidden xl:block">
-            <PWAInstallButton onOpenModal={onOpenInstallApp} />
-          </div>
-
-          <button
-            type="button"
-            onClick={onOpenExport}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2A3890] hover:bg-[#1F2B73] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>تصدير الفيديو</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenExport}
+          style={{ backgroundColor: 'var(--afh-royal)' }}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white hover:brightness-110 rounded-lg transition-all whitespace-nowrap cursor-pointer"
+        >
+          <Download className="w-4 h-4" />
+          <span>تصدير الفيديو</span>
+        </button>
       </div>
     </header>
   );

@@ -18,6 +18,13 @@ import {
 import { ICON_LIST } from '../engine/icons';
 import { MUSIC_LIBRARY, synthesizeTrackAudioBuffer } from '../engine/musicLibrary';
 import { getCanvasDimensions, getEffectiveSceneDuration } from '../engine/timeline';
+import {
+  blobToBase64,
+  computeAudioBlobDurationSec,
+  formatMicrophoneError,
+  normalizeAudioMimeType,
+  pickSupportedAudioRecorderMime,
+} from '../utils/audioUtils';
 import type { LayoutMode } from '../utils/layoutMode';
 import type {
   AspectRatio,
@@ -96,9 +103,9 @@ const LAYOUT_OPTIONS: Array<{ id: SceneLayout; label: string }> = [
 ];
 
 const COLOR_PALETTES = [
-  { name: 'هوية AFH Nexus (Indigo & Coral)', primary: '#2A3890', accent: '#FF6F61' },
-  { name: 'أزرق بحري كلاسيكي', primary: '#081B54', accent: '#00BFB2' },
-  { name: 'داكن تقني', primary: '#2D3748', accent: '#2A3890' },
+  { name: 'هوية AFH AI (Royal Blue & Coral)', primary: '#2A3890', accent: '#FF6F61' },
+  { name: 'أزرق تركواز متوهج', primary: '#1746D1', accent: '#00BFB2' },
+  { name: 'داكن تقني', primary: '#0F2B46', accent: '#13879A' },
   { name: 'زمردي حديث', primary: '#2D3748', accent: '#10B981' },
 ];
 
@@ -185,9 +192,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [sketchPrompt, setSketchPrompt] = useState('');
   const [profileNameInput, setProfileNameInput] = useState(brand.brandProfileName || '');
   const [previewTrackId, setPreviewTrackId] = useState<MusicTrackId | null>(null);
+  const [isRecordingSceneMic, setIsRecordingSceneMic] = useState(false);
+  const [sceneMicError, setSceneMicError] = useState<string | null>(null);
 
   const musicPreviewCtxRef = useRef<AudioContext | null>(null);
   const musicPreviewSrcRef = useRef<AudioBufferSourceNode | null>(null);
+  const sceneRecorderRef = useRef<MediaRecorder | null>(null);
+  const sceneStreamRef = useRef<MediaStream | null>(null);
+  const sceneChunksRef = useRef<BlobPart[]>([]);
+
+  const stopSceneMicStream = () => {
+    if (sceneRecorderRef.current && sceneRecorderRef.current.state !== 'inactive') {
+      try {
+        sceneRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    sceneRecorderRef.current = null;
+    if (sceneStreamRef.current) {
+      sceneStreamRef.current.getTracks().forEach((t) => t.stop());
+      sceneStreamRef.current = null;
+    }
+  };
 
   const stopMusicPreview = () => {
     if (musicPreviewSrcRef.current) {
@@ -204,6 +231,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   useEffect(() => {
     return () => {
       stopMusicPreview();
+      stopSceneMicStream();
       if (musicPreviewCtxRef.current && musicPreviewCtxRef.current.state !== 'closed') {
         musicPreviewCtxRef.current.close().catch(() => {});
       }
@@ -213,8 +241,88 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   useEffect(() => {
     if (activeTab !== 'voice') {
       stopMusicPreview();
+      if (isRecordingSceneMic) {
+        stopSceneMicStream();
+        setIsRecordingSceneMic(false);
+      }
     }
-  }, [activeTab]);
+  }, [activeTab, isRecordingSceneMic]);
+
+  const toggleSceneMicRecording = async () => {
+    if (!scene) return;
+    setSceneMicError(null);
+
+    if (isRecordingSceneMic) {
+      if (sceneRecorderRef.current && sceneRecorderRef.current.state !== 'inactive') {
+        sceneRecorderRef.current.stop();
+      } else {
+        stopSceneMicStream();
+        setIsRecordingSceneMic(false);
+      }
+      return;
+    }
+
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setSceneMicError('المتصفح الحالي لا يدعم تسجيل الصوت من الميكروفون.');
+      return;
+    }
+
+    try {
+      const targetSceneId = scene.id;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      sceneStreamRef.current = stream;
+      const mime = pickSupportedAudioRecorderMime();
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      sceneChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) sceneChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const rawMime = recorder.mimeType || mime || 'audio/webm';
+        const blob = new Blob(sceneChunksRef.current, { type: rawMime });
+        if (sceneStreamRef.current) {
+          sceneStreamRef.current.getTracks().forEach((t) => t.stop());
+          sceneStreamRef.current = null;
+        }
+        sceneRecorderRef.current = null;
+        setIsRecordingSceneMic(false);
+
+        if (blob.size < 300) {
+          setSceneMicError('لم يتم التقاط صوت كافٍ في التسجيل.');
+          return;
+        }
+        try {
+          const [audioBase64, measuredDuration] = await Promise.all([
+            blobToBase64(blob),
+            computeAudioBlobDurationSec(blob),
+          ]);
+          onUpdateScene(targetSceneId, {
+            audioBase64,
+            audioMimeType: normalizeAudioMimeType(rawMime),
+            audioDurationSec: measuredDuration,
+          });
+        } catch (err) {
+          setSceneMicError(formatMicrophoneError(err));
+        }
+      };
+
+      sceneRecorderRef.current = recorder;
+      setIsRecordingSceneMic(true);
+      recorder.start(250);
+    } catch (err) {
+      stopSceneMicStream();
+      setIsRecordingSceneMic(false);
+      setSceneMicError(formatMicrophoneError(err));
+    }
+  };
 
   const toggleMusicPreview = async (trackId: MusicTrackId) => {
     if (previewTrackId === trackId) {
@@ -288,10 +396,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   const wrapperClass =
     layoutMode === 'desktop'
-      ? 'w-full lg:w-[340px] xl:w-[360px] bg-white border-s border-[#CBD5E1] flex flex-col shrink-0 overflow-hidden'
+      ? 'w-full lg:w-[340px] xl:w-[360px] bg-white dark:bg-[#0F1B2E] border-s border-[#CBD5E1] dark:border-slate-800 flex flex-col shrink-0 overflow-hidden'
       : layoutMode === 'tablet'
-        ? 'w-full flex-1 min-h-0 bg-white flex flex-col overflow-hidden'
-        : 'w-full bg-white rounded-xl border border-[#CBD5E1] flex flex-col overflow-hidden';
+        ? 'w-full flex-1 min-h-0 bg-white dark:bg-[#0F1B2E] flex flex-col overflow-hidden'
+        : 'w-full bg-white dark:bg-[#162033] rounded-xl border border-[#CBD5E1] dark:border-slate-700 flex flex-col overflow-hidden';
 
   return (
     <aside
@@ -300,8 +408,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     >
       {/* Segmented Tabs */}
       {!hideTabBar && (
-        <div className="p-3 border-b border-[#CBD5E1]">
-          <div role="tablist" className="grid grid-cols-3 gap-1 p-1 bg-[#EDF2F7] border border-[#E2E8F0] rounded-lg">
+        <div className="p-3 border-b border-[#CBD5E1] dark:border-slate-800">
+          <div role="tablist" className="grid grid-cols-3 gap-1 p-1 bg-[#EDF2F7] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-lg">
             <button
               type="button"
               role="tab"
@@ -536,7 +644,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       accept="image/*"
                       onChange={(e) =>
                         handleFileDataUrl(e, (dataUrl) =>
-                          onUpdateScene(scene.id, { customImageDataUrl: dataUrl })
+                          onUpdateScene(scene.id, {
+                            customImageDataUrl: dataUrl,
+                            customVideoDataUrl: undefined,
+                            customVideoName: undefined,
+                          })
                         )
                       }
                       className="sr-only"
@@ -551,6 +663,95 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
+                  )}
+                </div>
+
+                {/* Imported Video Clip + Original Audio Preservation */}
+                <div className="rounded-lg bg-[#F6F8FA] border border-[#CBD5E1] p-2.5 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#EDF2F7] text-[11px] font-semibold text-[#2A3890] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#13879A]" />
+                      <span>
+                        {scene.customVideoDataUrl ? 'تغيير مقطع الفيديو المرفق' : 'إرفاق مقطع فيديو للمشهد (MP4/WebM)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime"
+                        onChange={(e) =>
+                          handleFileDataUrl(e, (dataUrl, fileName) =>
+                            onUpdateScene(scene.id, {
+                              customVideoDataUrl: dataUrl,
+                              customVideoName: fileName || 'فيديو مرفق',
+                              preserveVideoAudio: scene.preserveVideoAudio ?? true,
+                              videoAudioVolume: scene.videoAudioVolume ?? 1,
+                              customImageDataUrl: undefined,
+                            })
+                          )
+                        }
+                        className="sr-only"
+                      />
+                    </label>
+                    {scene.customVideoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateScene(scene.id, {
+                            customVideoDataUrl: undefined,
+                            customVideoName: undefined,
+                          })
+                        }
+                        aria-label="إزالة الفيديو المرفق"
+                        className="p-1.5 rounded-md border border-[#CBD5E1] bg-white text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {scene.customVideoDataUrl && (
+                    <div className="space-y-2 pt-1 border-t border-[#E2E8F0]">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#2A3890] truncate">
+                          {scene.customVideoName || 'فيديو مرفق'}
+                        </span>
+                        <span className="font-mono-tabular text-[#10B981] shrink-0">
+                          {scene.preserveVideoAudio === false ? 'مكتوم' : 'صوت محفوظ'}
+                        </span>
+                      </div>
+                      <label className="flex items-center justify-between gap-2 text-[11px] text-[#2D3748] cursor-pointer">
+                        <span className="font-semibold">الحفاظ على الصوت الأصلي للفيديو المرفق</span>
+                        <input
+                          type="checkbox"
+                          checked={scene.preserveVideoAudio !== false}
+                          onChange={(e) =>
+                            onUpdateScene(scene.id, { preserveVideoAudio: e.target.checked })
+                          }
+                          className="w-4 h-4 accent-[#13879A] cursor-pointer"
+                        />
+                      </label>
+                      {scene.preserveVideoAudio !== false && (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span>مستوى الصوت الأصلي للفيديو</span>
+                            <span className="font-mono-tabular font-semibold text-[#13879A]">
+                              {Math.round((scene.videoAudioVolume ?? 1) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            dir="ltr"
+                            value={scene.videoAudioVolume ?? 1}
+                            onChange={(e) =>
+                              onUpdateScene(scene.id, { videoAudioVolume: Number(e.target.value) })
+                            }
+                            className="w-full accent-[#13879A] cursor-pointer"
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -1222,7 +1423,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="p-2 bg-[#F6F8FA] rounded-lg border border-[#CBD5E1] flex justify-center">
                   <img
                     src={brand.logoDataUrl}
-                    alt="شعار AFH Nexus"
+                    alt="شعار AFH AI"
                     referrerPolicy="no-referrer"
                     className="max-h-20 object-contain"
                   />
@@ -1386,7 +1587,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   type="button"
                   onClick={() => {
                     const cleanName =
-                      profileNameInput.trim() || brand.bottomTitle || 'هوية AFH Nexus مخصصة';
+                      profileNameInput.trim() || brand.bottomTitle || 'هوية AFH AI مخصصة';
                     onSaveBrandProfile(cleanName);
                     setProfileNameInput(cleanName);
                   }}
@@ -1598,6 +1799,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </>
                 )}
               </button>
+
+              <button
+                type="button"
+                disabled={generatingAudioSceneId === scene.id || isBatchGeneratingAudio}
+                onClick={toggleSceneMicRecording}
+                className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  isRecordingSceneMic
+                    ? 'border-[#FF6F61] bg-[#FF6F61] text-white'
+                    : 'border-[#13879A] bg-white dark:bg-slate-800 text-[#13879A] dark:text-[#00BFB2] hover:bg-[#13879A]/10'
+                }`}
+              >
+                {isRecordingSceneMic ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>إيقاف وحفظ تسجيل المايك للمشهد</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4" />
+                    <span>تسجيل صوتك بالمايك لهذا المشهد</span>
+                  </>
+                )}
+              </button>
+
+              {sceneMicError && (
+                <p
+                  role="alert"
+                  className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-2.5 py-2"
+                >
+                  {sceneMicError}
+                </p>
+              )}
 
               {scene.audioBase64 && (
                 <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#10B981]/10 border border-[#10B981]/30 text-xs text-emerald-900">

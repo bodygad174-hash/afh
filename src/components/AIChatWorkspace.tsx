@@ -11,15 +11,13 @@ import {
   FileSearch,
   FileText,
   Film,
-  FolderOpen,
+  FolderKanban,
   Globe,
   HelpCircle,
   Image as ImageIcon,
   LayoutGrid,
   LayoutList,
-  Lightbulb,
   Loader2,
-  Menu,
   Mic,
   MicOff,
   Paperclip,
@@ -31,10 +29,7 @@ import {
   RotateCcw,
   Search,
   Send,
-  Settings,
   Share2,
-  Smartphone,
-  Sparkles,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -44,7 +39,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_LOGO_PATH } from '../data/presets';
+import {
+  FALLBACK_AFH_LOGO_PATH,
+  OFFICIAL_AFH_LOGO_PATH,
+} from '../data/presets';
 import type { LiveVoiceState } from '../hooks/useVoiceAssistant';
 import type { ChatAttachment, ChatSession } from '../types/studio';
 import type { LayoutMode } from '../utils/layoutMode';
@@ -83,15 +81,13 @@ interface AIChatWorkspaceProps {
   onOpenTemplates: () => void;
   onOpenCloudProjects: () => void;
   onOpenExport: () => void;
-  onOpenPromptExport: () => void;
-  onOpenReference: () => void;
-  onOpenSettings: () => void;
   onOpenHelp: () => void;
-  onOpenInstallApp: () => void;
   onResetProject: () => void;
   composerText: string;
   onChangeComposerText: (val: string) => void;
   isDictating: boolean;
+  isTranscribing?: boolean;
+  micLevel?: number;
   onToggleDictation: () => void;
   liveState: LiveVoiceState;
   isLiveMuted: boolean;
@@ -103,84 +99,23 @@ interface AIChatWorkspaceProps {
   onInterruptLiveVoice: () => void;
   onToggleLiveMute: () => void;
   onSpeakMessage: (messageId: string, text: string) => void;
-  sidebarCollapsedDefault?: boolean;
+  brandLogoDataUrl?: string;
+  isMobileDrawerOpen?: boolean;
+  onCloseMobileDrawer?: () => void;
 }
 
-interface StarterCard {
+interface QuickShortcut {
   icon: React.ComponentType<{ className?: string }>;
   title: string;
-  prompt: string;
-  action: 'chat' | 'video' | 'images' | 'search' | 'code';
+  subtitle: string;
+  accentColor: string;
+  onSelect: () => void;
 }
-
-const STARTER_PROMPTS: StarterCard[] = [
-  {
-    icon: ImageIcon,
-    title: 'إنشاء صورة إبداعية',
-    prompt: 'تصميم واجهة مستقبلية ذكية لإدارة البيانات بألوان النيلي والمرجاني بدقة عالية',
-    action: 'images',
-  },
-  {
-    icon: Film,
-    title: 'إنتاج فيديو بالذكاء الاصطناعي',
-    prompt: 'أنشئ فيديو احترافي من 5 مشاهد يعرّف بمنصة ذكاء اصطناعي سريعة لتحليل البيانات وإنتاج المحتوى.',
-    action: 'video',
-  },
-  {
-    icon: Code2,
-    title: 'كتابة ومراجعة الأكواد',
-    prompt: 'اكتب دالة TypeScript متكاملة للتحقق من صحة البيانات وتنظيمها مع شرح مختصر وأمثلة.',
-    action: 'code',
-  },
-  {
-    icon: Globe,
-    title: 'بحث موثق بالمصادر',
-    prompt: 'ما أحدث التطورات في نماذج الذكاء الاصطناعي متعددة الوسائط وتطبيقاتها التجارية؟',
-    action: 'search',
-  },
-  {
-    icon: FileSearch,
-    title: 'تلخيص وتحليل النصوص',
-    prompt: 'لخّص لي أهم استراتيجيات إطلاق منتج تقني ناجح بالذكاء الاصطناعي في جدول مقارنة عملي.',
-    action: 'chat',
-  },
-  {
-    icon: AudioLines,
-    title: 'توليد سيناريو وتعليق صوتي',
-    prompt: 'اكتب نص تعليق صوتي احترافي لمنتج تقني جديد مدته 30 ثانية بنبرة واثقة ومقنعة.',
-    action: 'chat',
-  },
-  {
-    icon: Sparkles,
-    title: 'تصميم موقع وهوية رقمية',
-    prompt: 'اقترح بنية كاملة لتطبيق ويب متجاوب مع تجربة مستخدم حديثة وتدفق واضح للمستخدمين.',
-    action: 'code',
-  },
-  {
-    icon: Lightbulb,
-    title: 'عصف ذهني وتدقيق حقائق',
-    prompt: 'اقترح 5 أفكار مشاريع ذكاء اصطناعي عملية مع تحليل المزايا والمخاطر في نقاط منظمة.',
-    action: 'chat',
-  },
-];
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function getDateGroupLabel(iso: string, isPinned?: boolean): 'مثبتة' | 'اليوم' | 'أمس' | 'سابقاً' {
-  if (isPinned) return 'مثبتة';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return 'سابقاً';
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
-  const target = date.getTime();
-  if (target >= startOfToday) return 'اليوم';
-  if (target >= startOfYesterday) return 'أمس';
-  return 'سابقاً';
 }
 
 export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
@@ -212,15 +147,13 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   onOpenTemplates,
   onOpenCloudProjects,
   onOpenExport,
-  onOpenPromptExport,
-  onOpenReference,
-  onOpenSettings,
   onOpenHelp,
-  onOpenInstallApp,
   onResetProject,
   composerText,
   onChangeComposerText,
   isDictating,
+  isTranscribing = false,
+  micLevel = 0,
   onToggleDictation,
   liveState,
   isLiveMuted,
@@ -232,11 +165,10 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   onInterruptLiveVoice,
   onToggleLiveMute,
   onSpeakMessage,
-  sidebarCollapsedDefault = false,
+  brandLogoDataUrl,
+  isMobileDrawerOpen = false,
+  onCloseMobileDrawer,
 }) => {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(
-    layoutMode === 'desktop' && !sidebarCollapsedDefault
-  );
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -246,7 +178,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const [fileAlert, setFileAlert] = useState<string | null>(null);
   const [forceVideoMode, setForceVideoMode] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
-  const [logoSrc, setLogoSrc] = useState(OFFICIAL_AFH_LOGO_PATH);
+  const [logoSrc, setLogoSrc] = useState(brandLogoDataUrl || OFFICIAL_AFH_LOGO_PATH);
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
@@ -255,36 +187,22 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    setIsSidebarOpen(layoutMode === 'desktop' && !sidebarCollapsedDefault);
-  }, [layoutMode, sidebarCollapsedDefault]);
+  const effectiveLogo = brandLogoDataUrl || logoSrc;
 
   useEffect(() => {
     if (activeSession.messages.length === 0 && !isSending) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession.messages.length, isSending]);
 
-  const groupedSessions = useMemo(() => {
+  const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = q
+    return q
       ? sessions.filter(
           (s) =>
             s.title.toLowerCase().includes(q) ||
             s.messages.some((m) => m.content.toLowerCase().includes(q))
         )
       : sessions;
-
-    const buckets: Record<'مثبتة' | 'اليوم' | 'أمس' | 'سابقاً', ChatSession[]> = {
-      مثبتة: [],
-      اليوم: [],
-      أمس: [],
-      سابقاً: [],
-    };
-    for (const sess of filtered) {
-      const group = getDateGroupLabel(sess.updatedAt || sess.createdAt, sess.isPinned);
-      buckets[group].push(sess);
-    }
-    return buckets;
   }, [sessions, searchQuery]);
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -346,18 +264,6 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     });
   };
 
-  const handleStarterClick = async (card: StarterCard) => {
-    if (card.action === 'images') {
-      onOpenImagesWorkspace(card.prompt);
-      return;
-    }
-    await onSendMessage(card.prompt, [], {
-      forceVideo: card.action === 'video',
-      webSearch: card.action === 'search' || webSearchEnabled,
-      codeAssist: card.action === 'code' || codeAssistEnabled,
-    });
-  };
-
   const handleCopyText = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -368,94 +274,160 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     }
   };
 
-  const quickTools = [
-    { label: 'إنشاء الصور', icon: ImageIcon, onClick: () => onOpenImagesWorkspace() },
-    { label: `الفيديو والمشاهد (${sceneCount})`, icon: Clapperboard, onClick: onOpenProductionView },
-    { label: 'مخطط المشاهد', icon: LayoutList, onClick: onOpenStoryboard },
-    { label: 'القوالب الجاهزة', icon: LayoutGrid, onClick: onOpenTemplates },
-    { label: 'مشاريعي السحابية', icon: FolderOpen, onClick: onOpenCloudProjects },
-    { label: 'تصدير الفيديو', icon: Film, onClick: onOpenExport },
-    { label: 'برومبت المشروع', icon: FileText, onClick: onOpenPromptExport },
-    { label: 'المرجع البصري', icon: Sparkles, onClick: onOpenReference },
-    { label: 'الإعدادات', icon: Settings, onClick: onOpenSettings },
-    { label: 'المساعدة والدعم', icon: HelpCircle, onClick: onOpenHelp },
-    { label: 'تثبيت التطبيق / APK', icon: Smartphone, onClick: onOpenInstallApp },
+  const heroShortcuts: QuickShortcut[] = [
+    {
+      icon: ImageIcon,
+      title: 'إنشاء صورة',
+      subtitle: 'تصميم صور بالذكاء الاصطناعي بأبعاد متعددة',
+      accentColor: '#13879A',
+      onSelect: () => onOpenImagesWorkspace(),
+    },
+    {
+      icon: Film,
+      title: 'إنشاء فيديو',
+      subtitle: 'توليد مشاهد متصلة وتعليق صوتي متزامن',
+      accentColor: '#FF6F61',
+      onSelect: () => {
+        setForceVideoMode(true);
+        onSendMessage(
+          'أنشئ فيديو احترافي من 5 مشاهد يعرّف بمنصة ذكاء اصطناعي متكاملة لإنتاج المحتوى وتحليل البيانات.',
+          [],
+          { forceVideo: true }
+        );
+      },
+    },
+    {
+      icon: FileText,
+      title: 'كتابة مقال',
+      subtitle: 'صياغة مقالات منظمة ومحاور واضحة بالعربية',
+      accentColor: '#1746D1',
+      onSelect: () =>
+        onSendMessage(
+          'اكتب مقالاً احترافياً منظماً بعناوين فرعية واضحة حول مستقبل أدوات الذكاء الاصطناعي في صناعة المحتوى.',
+          [],
+          {}
+        ),
+    },
+    {
+      icon: LayoutList,
+      title: 'إعداد مخطط مشاهد',
+      subtitle: 'تنظيم اللقطات والجمل المتزامنة قبل التصدير',
+      accentColor: '#2A3890',
+      onSelect: () => onOpenStoryboard(),
+    },
   ];
 
-  const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-white">
-      <div className="p-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <img
-            src={logoSrc}
-            alt="AFH Nexus"
-            onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
-            className="w-8 h-8 object-contain shrink-0 rounded-md"
-          />
-          <div className="min-w-0">
-            <p dir="ltr" className="text-sm font-extrabold text-[#2A3890] leading-tight text-right">
-              AFH Nexus
-            </p>
-            <p className="text-[11px] font-semibold text-[#FF6F61]">ذكاء اصطناعي</p>
-          </div>
-        </div>
-        {layoutMode !== 'desktop' && (
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(false)}
-            aria-label="إغلاق القائمة"
-            className="p-1.5 rounded-lg text-[#2D3748] hover:bg-[#EDF2F7] cursor-pointer"
+  const desktopQuickTools = [
+    {
+      label: 'إنشاء صورة',
+      hint: 'توليد صور احترافية',
+      icon: ImageIcon,
+      color: '#13879A',
+      onClick: () => onOpenImagesWorkspace(),
+    },
+    {
+      label: 'إنشاء فيديو',
+      hint: `${sceneCount} مشاهد حالياً`,
+      icon: Clapperboard,
+      color: '#FF6F61',
+      onClick: onOpenProductionView,
+    },
+    {
+      label: 'مخطط مشاهد',
+      hint: 'ترتيب ومزامنة اللقطات',
+      icon: LayoutList,
+      color: '#1746D1',
+      onClick: onOpenStoryboard,
+    },
+    {
+      label: 'تحليل ملف',
+      hint: 'PDF أو صورة أو صوت',
+      icon: FileSearch,
+      color: '#00BFB2',
+      onClick: () => fileInputRef.current?.click(),
+    },
+    {
+      label: 'المشاريع السحابية',
+      hint: 'حفظ واستعادة المشاريع',
+      icon: FolderKanban,
+      color: '#2A3890',
+      onClick: onOpenCloudProjects,
+    },
+  ];
+
+  return (
+    <div
+      data-testid="afh-ai-chat-workspace"
+      className="flex-1 flex min-h-0 overflow-hidden bg-[#F6F8FA] dark:bg-[#0B1120] relative"
+    >
+      {/* Mobile/Tablet Slide-over Sessions Drawer */}
+      {layoutMode !== 'desktop' && isMobileDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex">
+          <div
+            style={{ backgroundColor: 'var(--afh-navy)' }}
+            className="w-[285px] max-w-[85vw] h-full shadow-2xl border-e border-white/10 text-white flex flex-col"
           >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-      </div>
+            <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src={effectiveLogo}
+                  alt="AFH AI"
+                  onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
+                  className="w-12 h-8 object-contain rounded-lg bg-white p-0.5 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p dir="ltr" className="text-sm font-extrabold text-white text-right">
+                    AFH AI
+                  </p>
+                  <p className="text-[11px] text-[#00BFB2] font-semibold">سجل المحادثات</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseMobileDrawer}
+                aria-label="إغلاق القائمة"
+                className="p-1.5 rounded-lg text-slate-200 hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-      <div className="p-3 border-b border-[#E2E8F0] space-y-2">
-        <button
-          type="button"
-          onClick={() => {
-            onNewChat();
-            if (layoutMode !== 'desktop') setIsSidebarOpen(false);
-          }}
-          className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#2A3890] hover:bg-[#1F2B73] text-white text-xs font-bold transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>محادثة جديدة</span>
-        </button>
+            <div className="p-3 border-b border-white/10 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onNewChat();
+                  onCloseMobileDrawer?.();
+                }}
+                style={{ backgroundColor: 'var(--afh-blue)' }}
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#00BFB2]" />
+                <span>محادثة جديدة</span>
+              </button>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="بحث في المحادثات..."
+                  aria-label="بحث في المحادثات"
+                  className="w-full rounded-lg border border-white/15 bg-white/10 ps-8 pe-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 focus:border-[#00BFB2] focus:outline-none"
+                />
+              </div>
+            </div>
 
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث في المحادثات..."
-            aria-label="بحث في المحادثات"
-            className="w-full rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] ps-8 pe-2.5 py-1.5 text-xs text-[#2D3748] placeholder:text-slate-400 focus:border-[#2A3890] focus:bg-white focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Grouped Chat Sessions */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
-        {(['مثبتة', 'اليوم', 'أمس', 'سابقاً'] as const).map((groupLabel) => {
-          const items = groupedSessions[groupLabel];
-          if (items.length === 0) return null;
-          return (
-            <div key={groupLabel} className="space-y-1">
-              <p className="px-2 py-0.5 text-[11px] font-bold text-slate-400">{groupLabel}</p>
-              {items.map((session) => {
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1">
+              {filteredSessions.map((session) => {
                 const isActive = session.id === activeSession.id;
                 const isRenaming = renamingSessionId === session.id;
-                const isConfirmingDel = confirmDeleteId === session.id;
+                const isConfirming = confirmDeleteId === session.id;
                 return (
                   <div
                     key={session.id}
-                    className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                      isActive
-                        ? 'bg-[#2A3890]/8 text-[#2A3890] font-bold border border-[#2A3890]/25'
-                        : 'text-[#2D3748] hover:bg-[#F6F8FA]'
+                    className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs ${
+                      isActive ? 'bg-[#13879A]/30 text-white font-bold' : 'text-slate-200 hover:bg-white/8'
                     }`}
                   >
                     {isRenaming ? (
@@ -464,17 +436,8 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                           type="text"
                           value={renameDraft}
                           onChange={(e) => setRenameDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              onRenameSession(session.id, renameDraft.trim() || session.title);
-                              setRenamingSessionId(null);
-                            } else if (e.key === 'Escape') {
-                              setRenamingSessionId(null);
-                            }
-                          }}
-                          aria-label="إعادة تسمية المحادثة"
                           autoFocus
-                          className="flex-1 min-w-0 rounded border border-[#2A3890] bg-white px-1.5 py-0.5 text-xs focus:outline-none"
+                          className="flex-1 min-w-0 rounded bg-[#0B2036] border border-[#00BFB2] px-1.5 py-0.5 text-xs text-white"
                         />
                         <button
                           type="button"
@@ -482,7 +445,6 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                             onRenameSession(session.id, renameDraft.trim() || session.title);
                             setRenamingSessionId(null);
                           }}
-                          aria-label="حفظ الاسم"
                           className="p-1 text-[#10B981] cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -494,32 +456,20 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                           type="button"
                           onClick={() => {
                             onSelectSession(session.id);
-                            setConfirmDeleteId(null);
-                            if (layoutMode !== 'desktop') setIsSidebarOpen(false);
+                            onCloseMobileDrawer?.();
                           }}
-                          className="flex-1 text-start truncate cursor-pointer flex items-center gap-1 min-w-0"
+                          className="flex-1 text-start truncate cursor-pointer"
                         >
-                          {session.isTemporary && (
-                            <Clock className="w-3 h-3 text-[#FF6F61] shrink-0" />
-                          )}
-                          <span className="truncate">{session.title || 'محادثة جديدة'}</span>
+                          {session.title || 'محادثة جديدة'}
                         </button>
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => onTogglePinSession(session.id)}
-                            aria-label={session.isPinned ? `إلغاء تثبيت ${session.title}` : `تثبيت ${session.title}`}
-                            className={`p-1 rounded cursor-pointer ${
-                              session.isPinned
-                                ? 'text-[#FF6F61]'
-                                : 'text-slate-400 hover:text-[#2A3890] opacity-75 group-hover:opacity-100'
-                            }`}
+                            aria-label="تثبيت"
+                            className="p-1 text-slate-300 cursor-pointer"
                           >
-                            {session.isPinned ? (
-                              <PinOff className="w-3 h-3" />
-                            ) : (
-                              <Pin className="w-3 h-3" />
-                            )}
+                            {session.isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
                           </button>
                           <button
                             type="button"
@@ -527,29 +477,28 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                               setRenamingSessionId(session.id);
                               setRenameDraft(session.title || '');
                             }}
-                            aria-label={`تعديل اسم ${session.title}`}
-                            className="p-1 rounded text-slate-400 hover:text-[#2A3890] opacity-75 group-hover:opacity-100 cursor-pointer"
+                            aria-label="إعادة تسمية"
+                            className="p-1 text-slate-300 cursor-pointer"
                           >
                             <Edit3 className="w-3 h-3" />
                           </button>
-                          {isConfirmingDel ? (
+                          {isConfirming ? (
                             <button
                               type="button"
                               onClick={() => {
                                 onDeleteSession(session.id);
                                 setConfirmDeleteId(null);
                               }}
-                              aria-label={`تأكيد حذف ${session.title}`}
-                              className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold cursor-pointer"
+                              className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px]"
                             >
-                              تأكيد
+                              حذف
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(session.id)}
-                              aria-label={`حذف ${session.title}`}
-                              className="p-1 rounded text-slate-400 hover:text-red-600 opacity-75 group-hover:opacity-100 cursor-pointer"
+                              aria-label="حذف"
+                              className="p-1 text-slate-300 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -561,148 +510,56 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 );
               })}
             </div>
-          );
-        })}
-
-        {sessions.length === 0 && (
-          <p className="text-center text-xs text-slate-400 py-4">لا توجد محادثات بعد</p>
-        )}
-      </div>
-
-      {/* Quick Media & Workspace Shortcuts */}
-      <div className="p-2 border-t border-[#E2E8F0] bg-[#F6F8FA] space-y-0.5 max-h-[285px] overflow-y-auto">
-        <p className="px-2 pb-0.5 text-[11px] font-bold text-slate-500">الأدوات والوصول السريع</p>
-        {quickTools.map((tool) => {
-          const Icon = tool.icon;
-          return (
-            <button
-              key={tool.label}
-              type="button"
-              onClick={() => {
-                tool.onClick();
-                if (layoutMode !== 'desktop') setIsSidebarOpen(false);
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-medium text-[#2D3748] hover:bg-white hover:text-[#2A3890] hover:shadow-2xs transition-colors cursor-pointer"
-            >
-              <Icon className="w-3.5 h-3.5 text-[#FF6F61] shrink-0" />
-              <span className="truncate">{tool.label}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => {
-            onResetProject();
-            if (layoutMode !== 'desktop') setIsSidebarOpen(false);
-          }}
-          className="w-full flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-          <span>إعادة تعيين (0 مشاهد)</span>
-        </button>
-      </div>
-    </div>
-  );
-
-  return (
-    <div
-      data-testid="afh-nexus-chat-workspace"
-      className="flex-1 flex min-h-0 overflow-hidden bg-[#E2E4F0] relative"
-    >
-      {/* Collapsible Sidebar on Desktop */}
-      {layoutMode === 'desktop' && isSidebarOpen && (
-        <aside
-          aria-label="الشريط الجانبي للمحادثات والأدوات"
-          className="w-[272px] shrink-0 border-e border-[#CBD5E1] overflow-hidden flex flex-col bg-white"
-        >
-          {renderSidebarContent()}
-        </aside>
-      )}
-
-      {/* Slide-over Sidebar on Mobile/Tablet */}
-      {layoutMode !== 'desktop' && isSidebarOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-2xs flex">
-          <div className="w-[285px] max-w-[85vw] h-full shadow-2xl border-e border-[#CBD5E1] bg-white">
-            {renderSidebarContent()}
           </div>
           <button
             type="button"
             aria-label="إغلاق القائمة الجانبية"
-            onClick={() => setIsSidebarOpen(false)}
+            onClick={onCloseMobileDrawer}
             className="flex-1"
           />
         </div>
       )}
 
       {/* Central Conversation Stream */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#F6F8FA]">
-        {/* Sub-header inside Chat Workspace */}
-        <div className="px-3 sm:px-5 py-2.5 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((s) => !s)}
-              aria-label="فتح أو إغلاق قائمة المحادثات"
-              className="p-2 rounded-lg border border-[#CBD5E1] text-[#2D3748] hover:border-[#FF6F61] hover:bg-[#EDF2F7] cursor-pointer shrink-0 transition-colors"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="min-w-0 flex items-center gap-2">
-              <h1 className="text-xs sm:text-sm font-extrabold text-[#2A3890] truncate">
-                <span dir="ltr">AFH Nexus</span> — ذكاء اصطناعي
-              </h1>
-              {(isTemporaryChat || activeSession.isTemporary) && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FF6F61]/12 text-[#2A3890] text-[10px] font-bold">
-                  <Clock className="w-3 h-3 text-[#FF6F61]" />
-                  <span>محادثة مؤقتة</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenImagesWorkspace()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-xs font-bold text-[#2A3890] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-[#FF6F61]" />
-              <span className="hidden sm:inline">الصور</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenProductionView}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-[#EDF2F7] hover:border-[#FF6F61] hover:bg-white text-xs font-bold text-[#2A3890] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Clapperboard className="w-3.5 h-3.5 text-[#FF6F61]" />
-              <span>المشاهد ({sceneCount})</span>
-            </button>
-          </div>
-        </div>
-
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Live Voice Status Banner */}
         {liveState !== 'idle' && (
           <div
             role="status"
-            className="mx-3 sm:mx-6 mt-3 rounded-xl border border-[#2A3890] bg-[#2A3890] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm shrink-0"
+            style={{ backgroundColor: 'var(--afh-royal)' }}
+            className="mx-3 sm:mx-6 mt-3 rounded-xl border border-white/15 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm shrink-0"
           >
             <div className="flex items-center gap-3 min-w-0">
               <span
-                className={`w-3 h-3 rounded-full shrink-0 ${
-                  liveState === 'listening'
-                    ? 'bg-[#10B981] animate-pulse'
-                    : liveState === 'thinking'
-                      ? 'bg-[#FF6F61] animate-bounce'
-                      : 'bg-[#10B981] animate-pulse'
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  liveState === 'thinking' ? 'bg-[#FF6F61]' : 'bg-[#10B981]'
                 }`}
               />
               <div className="min-w-0">
-                <p className="text-xs font-bold">
-                  {liveState === 'listening'
-                    ? 'تحدث لايف: أستمع إليك الآن...'
-                    : liveState === 'thinking'
-                      ? 'AFH Nexus يفكر في الرد...'
-                      : 'AFH Nexus يتحدث الآن...'}
+                <p className="text-xs font-bold flex items-center gap-2">
+                  <span>
+                    {liveState === 'listening'
+                      ? 'تحدث لايف: أستمع إليك الآن...'
+                      : liveState === 'thinking'
+                        ? 'AFH AI يفكر في الرد...'
+                        : 'AFH AI يتحدث الآن...'}
+                  </span>
+                  {liveState === 'listening' && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-0.5 h-3"
+                    >
+                      {[0.2, 0.45, 0.7, 0.45].map((threshold, idx) => (
+                        <span
+                          key={idx}
+                          className="w-1 rounded-full bg-[#00BFB2] transition-all duration-100"
+                          style={{
+                            height: `${Math.max(25, Math.min(100, Math.round((micLevel > threshold ? micLevel : 0.25) * 100)))}%`,
+                          }}
+                        />
+                      ))}
+                    </span>
+                  )}
                 </p>
                 {liveTranscript && (
                   <p className="text-[11px] text-slate-200 truncate">{liveTranscript}</p>
@@ -739,44 +596,79 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Messages Scroll Container */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 bg-[#EDF2F7]/55">
+        {/* Messages or Welcome Hero */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-5">
           <div className="max-w-3xl mx-auto space-y-4">
             {activeSession.messages.length === 0 ? (
-              <div className="py-5 sm:py-8 text-center space-y-6">
-                <div className="flex flex-col items-center space-y-3">
-                  <img
-                    src={logoSrc}
-                    alt="AFH Nexus Logo"
-                    onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
-                    className="w-20 h-20 object-contain rounded-2xl bg-white p-2 border border-[#CBD5E1] shadow-xs"
-                  />
-                  <div className="space-y-1">
-                    <h2 className="text-xl sm:text-2xl font-extrabold text-[#2A3890]">
-                      مرحباً بك في <span dir="ltr">AFH Nexus</span>
-                    </h2>
-                    <p className="text-xs sm:text-sm text-[#2D3748] max-w-xl mx-auto leading-relaxed">
-                      منصة ذكاء اصطناعي شاملة: محادثة ذكية متدفقة، كتابة ومراجعة الأكواد، تحليل الملفات،
-                      توليد الصور بالذكاء الاصطناعي، التحدث الصوتي المباشر، وإنتاج الفيديو والمشاهد.
-                    </p>
+              <div className="space-y-5 py-2 sm:py-5">
+                {/* Prominent AFH AI Brand Hero Card */}
+                <section
+                  data-testid="afh-hero-card"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, var(--afh-navy) 0%, var(--afh-royal) 55%, var(--afh-turquoise) 100%)',
+                  }}
+                  className="rounded-2xl p-5 sm:p-7 text-white shadow-lg border border-white/15 relative overflow-hidden"
+                >
+                  <div className="flex flex-col sm:flex-row items-center gap-5">
+                    <div className="w-36 sm:w-44 aspect-[3/2] rounded-2xl bg-white p-1 border border-white/25 overflow-hidden flex items-center justify-center shrink-0 shadow-md">
+                      <img
+                        src={effectiveLogo}
+                        alt="شعار AFH AI الرسمي"
+                        onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="flex-1 text-center sm:text-start space-y-2">
+                      <div className="inline-flex items-center gap-2">
+                        <span
+                          dir="ltr"
+                          className="text-xl sm:text-2xl font-extrabold tracking-tight text-white"
+                        >
+                          AFH AI
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#00BFB2]/20 border border-[#00BFB2]/50 text-[#00BFB2] text-[11px] font-bold">
+                          ذكاء اصطناعي
+                        </span>
+                      </div>
+                      <h2 className="text-base sm:text-lg font-extrabold text-white leading-snug">
+                        منصة متكاملة للمحادثة، توليد الصور، وإنتاج الفيديو بالذكاء الاصطناعي
+                      </h2>
+                      <p className="text-xs sm:text-sm text-slate-100/90 leading-relaxed max-w-xl">
+                        ابدأ بطلب نصي أو ملف مرفق أو اختر أحد الاختصارات التالية لبناء المحتوى والمشاهد والصور بجودة عالية.
+                      </p>
+                    </div>
                   </div>
-                </div>
+                </section>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-start">
-                  {STARTER_PROMPTS.map((item) => {
-                    const Icon = item.icon;
+                {/* 4 Clean Quick Shortcuts */}
+                <div
+                  data-testid="afh-quick-shortcuts"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  {heroShortcuts.map((card) => {
+                    const Icon = card.icon;
                     return (
                       <button
-                        key={item.title}
+                        key={card.title}
                         type="button"
-                        onClick={() => handleStarterClick(item)}
-                        className="p-3.5 rounded-xl border border-[#E2E8F0] bg-white hover:border-[#FF6F61] hover:shadow-xs transition-all text-start space-y-1 cursor-pointer"
+                        onClick={card.onSelect}
+                        className="group p-4 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] hover:border-[#13879A] dark:hover:border-[#00BFB2] hover:shadow-sm transition-all text-start flex items-start gap-3 cursor-pointer"
                       >
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#2A3890]">
-                          <Icon className="w-4 h-4 text-[#FF6F61] shrink-0" />
-                          <span>{item.title}</span>
+                        <span
+                          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white shadow-2xs"
+                          style={{ backgroundColor: card.accentColor }}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-xs sm:text-sm font-extrabold text-[#2A3890] dark:text-white group-hover:text-[#1746D1] dark:group-hover:text-[#00BFB2]">
+                            {card.title}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {card.subtitle}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-[#2D3748]/80 line-clamp-2">{item.prompt}</p>
                       </button>
                     );
                   })}
@@ -792,10 +684,11 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     className={`flex ${isUser ? 'justify-start' : 'justify-end'}`}
                   >
                     <div
+                      style={isUser ? { backgroundColor: 'var(--afh-royal)' } : undefined}
                       className={`max-w-[94%] sm:max-w-[86%] rounded-2xl px-4 py-3 space-y-2 ${
                         isUser
-                          ? 'bg-[#2A3890] text-white'
-                          : 'bg-white border border-[#CBD5E1] text-[#2D3748] shadow-2xs'
+                          ? 'text-white shadow-xs'
+                          : 'bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 text-[#2D3748] dark:text-slate-100 shadow-2xs'
                       }`}
                     >
                       {msg.attachments && msg.attachments.length > 0 && (
@@ -806,7 +699,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
                                 isUser
                                   ? 'bg-white/15 text-white'
-                                  : 'bg-[#F6F8FA] text-[#2D3748] border border-[#E2E8F0]'
+                                  : 'bg-[#F6F8FA] dark:bg-slate-800 text-[#2D3748] dark:text-slate-200 border border-[#E2E8F0] dark:border-slate-700'
                               }`}
                             >
                               <Paperclip className="w-3 h-3" />
@@ -853,18 +746,14 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                         ) : (
                           <>
                             <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                            <div className="pt-1 flex items-center justify-end gap-2 opacity-80">
+                            <div className="pt-1 flex items-center justify-end gap-2 opacity-85">
                               <button
                                 type="button"
                                 onClick={() => handleCopyText(msg.id, msg.content)}
                                 aria-label="نسخ رسالتي"
                                 className="inline-flex items-center gap-1 text-[11px] text-white/85 hover:text-white cursor-pointer"
                               >
-                                {copiedMsgId === msg.id ? (
-                                  <Check className="w-3 h-3" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
+                                {copiedMsgId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                                 <span>{copiedMsgId === msg.id ? 'تم النسخ' : 'نسخ'}</span>
                               </button>
                               <button
@@ -895,24 +784,24 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                               onOpenExport={onOpenExport}
                             />
                           ) : isSending ? (
-                            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2A3890]">
-                              <Loader2 className="w-4 h-4 animate-spin text-[#FF6F61]" />
-                              <span>AFH Nexus يكتب الإجابة...</span>
+                            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2A3890] dark:text-[#00BFB2]">
+                              <Loader2 className="w-4 h-4 animate-spin text-[#13879A]" />
+                              <span>AFH AI يكتب الإجابة...</span>
                             </div>
                           ) : null}
 
                           {msg.error && (
-                            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                            <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-2.5 py-1.5">
                               {msg.error}
                             </p>
                           )}
 
-                          <div className="pt-1.5 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+                          <div className="pt-1.5 border-t border-[#E2E8F0] dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleCopyText(msg.id, msg.content)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#2A3890] cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#2A3890] dark:hover:text-[#00BFB2] cursor-pointer"
                               >
                                 {copiedMsgId === msg.id ? (
                                   <>
@@ -931,7 +820,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                 type="button"
                                 disabled={isSending}
                                 onClick={() => onRegenerateMessage(msg.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#2A3890] disabled:opacity-40 cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#2A3890] dark:hover:text-[#00BFB2] disabled:opacity-40 cursor-pointer"
                               >
                                 <RefreshCw className="w-3 h-3" />
                                 <span>إعادة التوليد</span>
@@ -940,11 +829,10 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleCopyText(`share-${msg.id}`, msg.content)}
-                                aria-label="مشاركة الرد"
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#2A3890] cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#2A3890] dark:hover:text-[#00BFB2] cursor-pointer"
                               >
                                 <Share2 className="w-3 h-3" />
-                                <span>{copiedMsgId === `share-${msg.id}` ? 'نُسخ للمشاركة' : 'مشاركة'}</span>
+                                <span>{copiedMsgId === `share-${msg.id}` ? 'نُسخ' : 'مشاركة'}</span>
                               </button>
                             </div>
 
@@ -959,7 +847,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                 className={`p-1 rounded cursor-pointer ${
                                   msg.feedback === 'up'
                                     ? 'text-[#10B981] bg-[#10B981]/10'
-                                    : 'text-slate-400 hover:text-[#2A3890]'
+                                    : 'text-slate-400 hover:text-[#2A3890] dark:hover:text-[#00BFB2]'
                                 }`}
                               >
                                 <ThumbsUp className="w-3.5 h-3.5" />
@@ -974,7 +862,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                 className={`p-1 rounded cursor-pointer ${
                                   msg.feedback === 'down'
                                     ? 'text-[#FF6F61] bg-[#FF6F61]/10'
-                                    : 'text-slate-400 hover:text-[#2A3890]'
+                                    : 'text-slate-400 hover:text-[#2A3890] dark:hover:text-[#FF6F61]'
                                 }`}
                               >
                                 <ThumbsDown className="w-3.5 h-3.5" />
@@ -984,7 +872,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onSpeakMessage(msg.id, msg.content)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#2A3890] cursor-pointer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#2A3890] dark:hover:text-[#00BFB2] cursor-pointer"
                                 >
                                   {speakingMessageId === msg.id ? (
                                     <>
@@ -993,7 +881,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                     </>
                                   ) : (
                                     <>
-                                      <Volume2 className="w-3.5 h-3.5 text-[#FF6F61]" />
+                                      <Volume2 className="w-3.5 h-3.5 text-[#13879A]" />
                                       <span>استماع</span>
                                     </>
                                   )}
@@ -1012,9 +900,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
             {isSending &&
               activeSession.messages[activeSession.messages.length - 1]?.role !== 'assistant' && (
                 <div className="flex justify-end">
-                  <div className="rounded-2xl bg-white border border-[#CBD5E1] px-4 py-3 inline-flex items-center gap-2 text-xs font-semibold text-[#2A3890]">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#FF6F61]" />
-                    <span>AFH Nexus يجهز الإجابة...</span>
+                  <div className="rounded-2xl bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 px-4 py-3 inline-flex items-center gap-2 text-xs font-semibold text-[#2A3890] dark:text-[#00BFB2]">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#13879A]" />
+                    <span>AFH AI يجهز الإجابة...</span>
                   </div>
                 </div>
               )}
@@ -1024,30 +912,60 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
 
         {/* Bottom Multimodal Composer */}
         <div
-          className={`px-3 sm:px-6 pt-2 bg-white border-t border-[#CBD5E1] shrink-0 ${
+          className={`px-3 sm:px-6 pt-2.5 bg-white dark:bg-[#0F1B2E] border-t border-[#CBD5E1] dark:border-slate-800 shrink-0 ${
             layoutMode === 'mobile' ? 'pb-20' : 'pb-3'
           }`}
         >
           <div className="max-w-3xl mx-auto space-y-2 relative">
+            {(isDictating || isTranscribing) && liveState === 'idle' && (
+              <div
+                role="status"
+                className="rounded-lg bg-[#2A3890]/8 dark:bg-[#13879A]/15 border border-[#13879A]/35 px-3 py-1.5 text-xs text-[#2A3890] dark:text-[#00BFB2] flex items-center justify-between gap-2"
+              >
+                <span className="inline-flex items-center gap-2 font-semibold">
+                  {isTranscribing ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#13879A]" />
+                      <span>جاري تحويل الصوت إلى نص...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-[#FF6F61] animate-pulse" />
+                      <span>{liveTranscript || 'الميكروفون يستمع الآن... تحدّث ثم اضغط إيقاف'}</span>
+                    </>
+                  )}
+                </span>
+                {isDictating && !isTranscribing && (
+                  <button
+                    type="button"
+                    onClick={onToggleDictation}
+                    className="px-2 py-0.5 rounded bg-[#FF6F61] text-white text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    إيقاف وتحويل
+                  </button>
+                )}
+              </div>
+            )}
+
             {(chatError || voiceError || fileAlert) && (
               <p
                 role="alert"
-                className="rounded-lg bg-red-50 border border-red-200 px-3 py-1.5 text-xs text-red-700 flex items-center gap-1.5"
+                className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5"
               >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{chatError || voiceError || fileAlert}</span>
+                <span className="border-[#626060]">{chatError || voiceError || fileAlert}</span>
               </p>
             )}
 
-            {(webSearchEnabled || forceVideoMode || codeAssistEnabled) && (
+            {(webSearchEnabled || forceVideoMode || codeAssistEnabled || isTemporaryChat) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {webSearchEnabled && (
                   <button
                     type="button"
                     onClick={onToggleWebSearch}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#2A3890]/10 border border-[#2A3890]/25 text-[11px] font-bold text-[#2A3890] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#13879A]/12 border border-[#13879A]/30 text-[11px] font-bold text-[#13879A] dark:text-[#00BFB2] cursor-pointer"
                   >
-                    <Globe className="w-3 h-3 text-[#FF6F61]" />
+                    <Globe className="w-3 h-3" />
                     <span>بحث الويب مفعّل</span>
                     <X className="w-3 h-3" />
                   </button>
@@ -1056,9 +974,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onToggleCodeAssist}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#2A3890]/10 border border-[#2A3890]/25 text-[11px] font-bold text-[#2A3890] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#2A3890]/12 border border-[#2A3890]/30 text-[11px] font-bold text-[#2A3890] dark:text-sky-300 cursor-pointer"
                   >
-                    <Code2 className="w-3 h-3 text-[#FF6F61]" />
+                    <Code2 className="w-3 h-3" />
                     <span>مساعد برمجي مفعّل</span>
                     <X className="w-3 h-3" />
                   </button>
@@ -1067,10 +985,21 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setForceVideoMode(false)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FF6F61]/15 border border-[#FF6F61]/40 text-[11px] font-bold text-[#2A3890] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FF6F61]/15 border border-[#FF6F61]/40 text-[11px] font-bold text-[#2A3890] dark:text-[#FF6F61] cursor-pointer"
                   >
                     <Film className="w-3 h-3 text-[#FF6F61]" />
                     <span>توليد مشاهد فيديو تلقائي</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {isTemporaryChat && (
+                  <button
+                    type="button"
+                    onClick={onToggleTemporaryChat}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 text-[11px] font-bold text-[#2D3748] dark:text-slate-300 cursor-pointer"
+                  >
+                    <Clock className="w-3 h-3 text-[#FF6F61]" />
+                    <span>محادثة مؤقتة</span>
                     <X className="w-3 h-3" />
                   </button>
                 )}
@@ -1082,9 +1011,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 {attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] px-2.5 py-1 text-[11px] text-[#2D3748]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-2.5 py-1 text-[11px] text-[#2D3748] dark:text-slate-200"
                   >
-                    <Paperclip className="w-3 h-3 text-[#FF6F61]" />
+                    <Paperclip className="w-3 h-3 text-[#13879A]" />
                     <span dir="ltr" className="truncate max-w-[140px] font-medium">
                       {att.name}
                     </span>
@@ -1097,7 +1026,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                         setAttachments((prev) => prev.filter((item) => item.id !== att.id))
                       }
                       aria-label={`إزالة ${att.name}`}
-                      className="text-slate-400 hover:text-red-600 cursor-pointer"
+                      className="text-slate-400 hover:text-red-500 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1110,7 +1039,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
               <div
                 role="menu"
                 aria-label="قائمة أدوات الذكاء الاصطناعي"
-                className="rounded-xl border border-[#CBD5E1] bg-white shadow-lg p-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5"
+                className="rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] shadow-lg p-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5"
               >
                 <button
                   type="button"
@@ -1119,9 +1048,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     setShowToolsMenu(false);
                     onOpenImagesWorkspace(composerText.trim() || undefined);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] dark:text-slate-100 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-[#FF6F61]" />
+                  <ImageIcon className="w-3.5 h-3.5 text-[#13879A]" />
                   <span>إنشاء صورة</span>
                 </button>
                 <button
@@ -1131,7 +1060,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     setForceVideoMode((v) => !v);
                     setShowToolsMenu(false);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] dark:text-slate-100 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <Film className="w-3.5 h-3.5 text-[#FF6F61]" />
                   <span>إنشاء فيديو</span>
@@ -1143,9 +1072,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     onToggleWebSearch();
                     setShowToolsMenu(false);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] dark:text-slate-100 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  <Globe className="w-3.5 h-3.5 text-[#FF6F61]" />
+                  <Globe className="w-3.5 h-3.5 text-[#1746D1]" />
                   <span>بحث الويب</span>
                 </button>
                 <button
@@ -1155,9 +1084,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     onToggleCodeAssist();
                     setShowToolsMenu(false);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] dark:text-slate-100 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  <Code2 className="w-3.5 h-3.5 text-[#FF6F61]" />
+                  <Code2 className="w-3.5 h-3.5 text-[#00BFB2]" />
                   <span>مساعد برمجي</span>
                 </button>
                 <button
@@ -1167,7 +1096,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     onToggleTemporaryChat();
                     setShowToolsMenu(false);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#2A3890] dark:text-slate-100 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <Clock className="w-3.5 h-3.5 text-[#FF6F61]" />
                   <span>{isTemporaryChat ? 'إلغاء المؤقتة' : 'محادثة مؤقتة'}</span>
@@ -1177,7 +1106,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
 
             <form
               onSubmit={handleSubmit}
-              className="rounded-2xl border border-[#CBD5E1] bg-[#F6F8FA] focus-within:border-[#2A3890] focus-within:bg-white transition-colors p-2 space-y-2"
+              className="rounded-2xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-[#162033] focus-within:border-[#13879A] focus-within:bg-white dark:focus-within:bg-[#1A263D] transition-colors p-2.5 space-y-2"
             >
               <textarea
                 rows={2}
@@ -1189,12 +1118,12 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     handleSubmit();
                   }
                 }}
-                placeholder="اسأل AFH Nexus أي سؤال، اطلب كوداً، أرفق ملف PDF/صورة/صوت، أو اطلب إنشاء فيديو..."
-                aria-label="رسالة المحادثة مع AFH Nexus"
-                className="w-full bg-transparent px-2 py-1 text-sm text-[#2D3748] placeholder:text-slate-400 focus:outline-none resize-none"
+                placeholder="اسأل AFH AI أي سؤال، اطلب كوداً، أرفق ملف PDF/صورة/صوت، أو اطلب إنشاء فيديو..."
+                aria-label="رسالة المحادثة مع AFH AI"
+                className="w-full bg-transparent px-2 py-1 text-sm text-[#2D3748] dark:text-slate-100 placeholder:text-slate-400 focus:outline-none resize-none"
               />
 
-              <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#E2E8F0]">
+              <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[#E2E8F0] dark:border-slate-700">
                 <div className="flex items-center gap-1 min-w-0">
                   <input
                     ref={fileInputRef}
@@ -1209,9 +1138,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     onClick={() => fileInputRef.current?.click()}
                     title="إرفاق ملفات (بحد أقصى 10 ميجابايت)"
                     aria-label="إرفاق ملفات"
-                    className="inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-xs font-semibold text-[#2D3748] cursor-pointer shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-xs font-semibold text-[#2D3748] dark:text-slate-200 cursor-pointer shrink-0 transition-colors"
                   >
-                    <Paperclip className="w-3.5 h-3.5 text-[#2A3890]" />
+                    <Paperclip className="w-3.5 h-3.5 text-[#13879A]" />
                     <span className="hidden sm:inline">ملفات</span>
                   </button>
 
@@ -1222,8 +1151,8 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     aria-label="أدوات الذكاء الاصطناعي"
                     className={`inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                       showToolsMenu
-                        ? 'border-[#FF6F61] bg-[#FF6F61]/12 text-[#2A3890]'
-                        : 'border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-[#2D3748]'
+                        ? 'border-[#13879A] bg-[#13879A]/12 text-[#2A3890] dark:text-[#00BFB2]'
+                        : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-[#2D3748] dark:text-slate-200'
                     }`}
                   >
                     <Wrench className="w-3.5 h-3.5 text-[#FF6F61]" />
@@ -1232,21 +1161,26 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
 
                   <button
                     type="button"
+                    disabled={isTranscribing}
                     onClick={onToggleDictation}
                     aria-pressed={isDictating}
                     aria-label="إملاء صوتي بالمايك"
-                    className={`inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                    className={`inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
                       isDictating
-                        ? 'border-[#FF6F61] bg-[#FF6F61]/15 text-[#2A3890] animate-pulse'
-                        : 'border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-[#2D3748]'
+                        ? 'border-[#FF6F61] bg-[#FF6F61] text-white'
+                        : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-[#2D3748] dark:text-slate-200'
                     }`}
                   >
-                    {isDictating ? (
-                      <MicOff className="w-3.5 h-3.5 text-[#FF6F61]" />
+                    {isTranscribing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#13879A]" />
+                    ) : isDictating ? (
+                      <MicOff className="w-3.5 h-3.5 text-white" />
                     ) : (
-                      <Mic className="w-3.5 h-3.5 text-[#2A3890]" />
+                      <Mic className="w-3.5 h-3.5 text-[#2A3890] dark:text-sky-300" />
                     )}
-                    <span className="hidden sm:inline">{isDictating ? 'إيقاف المايك' : 'المايك'}</span>
+                    <span className={isDictating || isTranscribing ? 'inline' : 'hidden sm:inline'}>
+                      {isTranscribing ? 'جاري التحويل...' : isDictating ? 'إيقاف المايك' : 'المايك'}
+                    </span>
                   </button>
 
                   <button
@@ -1255,13 +1189,13 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     aria-pressed={liveState !== 'idle'}
                     className={`inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                       liveState !== 'idle'
-                        ? 'border-[#2A3890] bg-[#2A3890] text-white'
-                        : 'border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-[#2D3748]'
+                        ? 'border-[#10B981] bg-[#10B981] text-white'
+                        : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-[#2D3748] dark:text-slate-200'
                     }`}
                   >
                     <AudioLines
                       className={`w-3.5 h-3.5 ${
-                        liveState !== 'idle' ? 'text-[#10B981]' : 'text-[#FF6F61]'
+                        liveState !== 'idle' ? 'text-white' : 'text-[#00BFB2]'
                       }`}
                     />
                     <span className="sm:hidden">{liveState === 'idle' ? 'لايف' : 'إيقاف'}</span>
@@ -1275,7 +1209,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onStopGeneration}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 sm:px-4 rounded-xl bg-[#FF6F61] hover:bg-[#e85d50] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 sm:px-4 rounded-xl bg-[#FF6F61] hover:bg-[#e85d50] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" />
                     <span>إيقاف</span>
@@ -1284,7 +1218,8 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   <button
                     type="submit"
                     disabled={!composerText.trim() && attachments.length === 0}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 sm:px-4 rounded-xl bg-[#2A3890] hover:bg-[#1F2B73] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    style={{ backgroundColor: 'var(--afh-royal)' }}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 sm:px-4 rounded-xl hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold transition-all cursor-pointer shrink-0"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>إرسال</span>
@@ -1295,6 +1230,82 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Desktop Secondary Right/End Quick Tools Side Panel */}
+      {layoutMode === 'desktop' && (
+        <aside
+          data-testid="desktop-quick-tools-panel"
+          aria-label="لوحة الأدوات الجانبية"
+          className="hidden xl:flex w-[268px] shrink-0 border-s border-[#CBD5E1] dark:border-slate-800 bg-white dark:bg-[#0F1B2E] flex-col overflow-y-auto p-4 gap-4"
+        >
+          <div className="space-y-1 pb-2 border-b border-[#E2E8F0] dark:border-slate-800">
+            <h3 className="text-xs font-extrabold text-[#2A3890] dark:text-[#00BFB2]">
+              لوحة الأدوات الجانبية
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              وصول مباشر لأدوات الإنتاج والتحليل
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {desktopQuickTools.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.label}
+                  type="button"
+                  onClick={tool.onClick}
+                  className="w-full p-2.5 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F6F8FA] dark:bg-[#162033] hover:border-[#13879A] dark:hover:border-[#00BFB2] text-start flex items-center gap-3 transition-colors cursor-pointer"
+                >
+                  <span
+                    className="w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: tool.color }}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#2A3890] dark:text-white truncate">
+                      {tool.label}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {tool.hint}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 border-t border-[#E2E8F0] dark:border-slate-800 space-y-2 mt-auto">
+            <button
+              type="button"
+              onClick={onOpenTemplates}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-xs font-semibold text-[#2D3748] dark:text-slate-200 cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[#13879A]" />
+              <span>القوالب الجاهزة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenHelp}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A] text-xs font-semibold text-[#2D3748] dark:text-slate-200 cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#1746D1]" />
+              <span>المساعدة والدعم</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onResetProject}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-bold text-red-600 dark:text-red-400 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>إعادة تعيين (0 مشاهد)</span>
+            </button>
+          </div>
+        </aside>
+      )}
     </div>
   );
 };

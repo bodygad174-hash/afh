@@ -1,8 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#0F2B46"/>
-  <rect x="28" y="28" width="456" height="456" rx="92" stroke="#00BFB2" stroke-opacity="0.28" stroke-width="6"/>
-  <path d="M124 374C198 374 234 328 290 328C336 328 360 356 396 346" stroke="#00BFB2" stroke-width="26" stroke-linecap="round"/>
-  <path d="M356 122L394 160L228 326L158 344L176 274L342 108C346 104 352 104 356 122Z" fill="#FFFFFF"/>
-  <path d="M158 344L176 274L228 326L158 344Z" fill="#00BFB2"/>
-  <path d="M312 152L364 204" stroke="#0F2B46" stroke-width="14" stroke-linecap="round"/>
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="afhIconMain" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1677FF"/>
+      <stop offset="55%" stop-color="#00D5FF"/>
+      <stop offset="100%" stop-color="#00E6C7"/>
+    </linearGradient>
+    <linearGradient id="afhIconNode" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00D5FF"/>
+      <stop offset="100%" stop-color="#875BFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#080D19" stroke="url(#afhIconMain)" stroke-width="2"/>
+  <path d="M32 8L52 19.5V44.5L32 56L12 44.5V19.5L32 8Z" stroke="url(#afhIconNode)" stroke-opacity="0.35" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M18 41.5C24 34.5 40 34.5 46 41.5" stroke="url(#afhIconNode)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M32 14L16 49M32 14L48 49M22.5 36.5H41.5" stroke="url(#afhIconMain)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="14" r="4" fill="#00D5FF" stroke="#080D19" stroke-width="1.4"/>
+  <circle cx="16" cy="49" r="3.5" fill="#1677FF" stroke="#080D19" stroke-width="1.4"/>
+  <circle cx="48" cy="49" r="3.5" fill="#00E6C7" stroke="#080D19" stroke-width="1.4"/>
+  <circle cx="32" cy="36.5" r="3" fill="#875BFF" stroke="#080D19" stroke-width="1.4"/>
 </svg>

@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { projects, users } from './schema.ts';
+import { isAdminEmail } from '../utils/modelRegistry.ts';
 import type { ProjectState } from '../types/studio.ts';
 
 export interface SavedProjectSummary {
@@ -24,6 +25,7 @@ export async function getOrCreateUser(
   photoUrl?: string | null
 ) {
   try {
+    const admin = isAdminEmail(email);
     const result = await db
       .insert(users)
       .values({
@@ -31,6 +33,7 @@ export async function getOrCreateUser(
         email,
         displayName: displayName ?? null,
         photoUrl: photoUrl ?? null,
+        role: admin ? 'admin' : 'user',
       })
       .onConflictDoUpdate({
         target: users.uid,
@@ -38,6 +41,7 @@ export async function getOrCreateUser(
           email,
           displayName: displayName ?? null,
           photoUrl: photoUrl ?? null,
+          ...(admin ? { role: 'admin' } : {}),
           updatedAt: new Date(),
         },
       })

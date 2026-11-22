@@ -24,10 +24,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'AFH Nexus — منصة الذكاء الاصطناعي',
-          short_name: 'AFH Nexus',
+          name: 'AFH AI — منصة الذكاء الاصطناعي',
+          short_name: 'AFH AI',
           description:
-            'منصة AFH Nexus للذكاء الاصطناعي المتكامل: محادثة ذكية، صوت مباشر، وتوليد الصور والمشاهد والفيديوهات بجميع المقاسات.',
+            'منصة AFH AI للذكاء الاصطناعي المتكامل: محادثة ذكية، صوت مباشر، وتوليد الصور والمشاهد والفيديوهات بجميع المقاسات.',
           theme_color: '#2A3890',
           background_color: '#E2E4F0',
           display: 'standalone',

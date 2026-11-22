@@ -1,5 +1,5 @@
 import { buildStoryboardSyncPlan, getCanvasDimensions } from '../engine/timeline';
-import { AI_UX_8_PROMPTS, DEVICE_UI_PROMPTS, type LayoutMode } from './layoutMode';
+import { DEVICE_UI_PROMPTS, type LayoutMode } from './layoutMode';
 import type { AppSettings, ProjectState } from '../types/studio';
 
 export type PromptDeviceTarget = LayoutMode | 'all';
@@ -23,8 +23,8 @@ export function buildProjectJsonSpec(
   const totalSec = rows.reduce((sum, r) => sum + r.durationSec, 0);
 
   return {
-    platform: 'AFH Nexus',
-    identity: 'AFH Nexus — منصة الذكاء الاصطناعي',
+    platform: 'AFH AI',
+    identity: 'AFH AI — منصة الذكاء الاصطناعي',
     exportedAt: new Date().toISOString(),
     project: {
       title: project.title,
@@ -70,7 +70,6 @@ export function buildProjectJsonSpec(
         'POST /api/voice/session',
         'GET/POST/PUT/DELETE /api/projects',
         'POST /api/export',
-        'POST /api/project-prompt/export',
       ],
     },
     customImprovements: customImprovements.trim() || null,
@@ -92,12 +91,12 @@ export function buildProjectMasterPrompt(
   const totalSec = rows.reduce((sum, r) => sum + r.durationSec, 0);
 
   const lines: string[] = [
-    '# AFH Nexus — ARTIFICIAL INTELLIGENCE PLATFORM & MEDIA SPECIFICATION PROMPT',
+    '# AFH AI — ARTIFICIAL INTELLIGENCE PLATFORM & MEDIA SPECIFICATION PROMPT',
     '',
     '## 1. Platform & Project Overview',
-    `- Platform Brand: AFH Nexus — منصة الذكاء الاصطناعي`,
-    `- Project Title: ${project.title || 'Untitled AFH Nexus Project'}`,
-    `- Brand Header & Watermark: ${project.brand.topTitle || 'AFH Nexus'} / ${project.brand.bottomTitle || 'AFH Nexus'}`,
+    `- Platform Brand: AFH AI — منصة الذكاء الاصطناعي`,
+    `- Project Title: ${project.title || 'Untitled AFH AI Project'}`,
+    `- Brand Header & Watermark: ${project.brand.topTitle || 'AFH AI'} / ${project.brand.bottomTitle || 'AFH AI'}`,
     `- Domain Adaptation: ${project.subjectMode || 'general'}`,
     `- Visual Style: ${project.brand.videoStyle || 'whiteboard'}`,
     `- Canvas Aspect & Resolution: ${project.brand.aspectRatio} (${dims.width}x${dims.height})`,
@@ -113,16 +112,16 @@ export function buildProjectMasterPrompt(
     '## 2. Implemented Capabilities',
     '- Direct RTL Arabic AI Chat Workspace with SSE Streaming (/api/chat/stream), Stop Generation, Edit & Resend, Regenerate, Copy, Feedback, and Grounded Web Search option.',
     '- Dedicated AI Image Generator Workspace (/api/generate-image) with Aspect Ratios, Resolutions, Styles, Reference Image, Gallery Actions, and Direct Video Scene Injection.',
-    '- Multi-Scene Canvas 2D Motion & Whiteboard Engine (0-Scene Clean Startup, Drag-and-Drop Reorder, Deletion down to 0 scenes, Per-Scene Transitions, Voiceover Sync, Web Audio Music Library).',
+    '- Multi-Scene Canvas 2D Motion & Whiteboard Engine (0-Scene Clean Startup, Drag-and-Drop Reorder, Deletion down to 0 scenes, Per-Scene Transitions, Imported Video + Audio Preservation, Web Audio Music Library).',
     '- Voice Dictation, Live Voice Turn-Based Conversation (/api/transcribe + TTS), and Gemini/ElevenLabs Voice Synthesis.',
-    '- Persistent Cloud Storage (Firebase Google Auth + PostgreSQL Drizzle) + Full Application Settings + Client-side WebM/MP4 Video Export + PWA/PWABuilder APK Readiness.',
+    '- Persistent Cloud Storage (Firebase Google Auth + PostgreSQL Drizzle) + Full Branding & Appearance Settings + Client-side WebM/MP4 Video Export.',
     '',
     '## 3. Scenes & Storyboard Plan',
   ].filter((x) => x !== undefined);
 
   if (rows.length === 0) {
     lines.push(
-      '- [0 Scenes] Clean zero-scene startup state. Start by chatting with AFH Nexus, generating images or scenes from a prompt/file, adding a scene manually, or applying a template.'
+      '- [0 Scenes] Clean zero-scene startup state. Start by chatting with AFH AI, generating images or scenes from a prompt/file, adding a scene manually, or applying a template.'
     );
   } else {
     rows.forEach((row) => {
@@ -144,24 +143,12 @@ export function buildProjectMasterPrompt(
     (['mobile', 'tablet', 'desktop'] as LayoutMode[]).forEach((mode) => {
       lines.push(`### [${mode.toUpperCase()}]`, DEVICE_UI_PROMPTS[mode].prompt, '');
     });
-    lines.push('## 5. 8 Core System & UI/UX Module Prompts');
-    AI_UX_8_PROMPTS.forEach((section) => {
-      lines.push(`### [${section.titleEn}]`, section.prompt, '');
-    });
   } else {
     lines.push(`### [${targetDevice.toUpperCase()}]`, DEVICE_UI_PROMPTS[targetDevice].prompt);
   }
 
-  lines.push(
-    '',
-    '## 6. Known Environment Constraints & Recommended Next Upgrades',
-    '- Signed Android APK compilation requires PWABuilder or Android SDK build pipeline outside the browser sandbox.',
-    '- Client-side MediaRecorder export runs in real-time in the active browser tab; MP4 availability depends on browser codecs.',
-    '- Billing-enabled Gemini API key or optional OpenAI/ElevenLabs secrets unlock higher-tier image/voice quotas cleanly via Settings > Secrets.'
-  );
-
   if (customImprovements.trim()) {
-    lines.push('', '## 7. Custom Improvements & Iteration Notes', customImprovements.trim());
+    lines.push('', '## 5. Custom Improvements & Iteration Notes', customImprovements.trim());
   }
 
   return lines.join('\n');

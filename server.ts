@@ -96,20 +96,20 @@ function formatUpstreamError(err: unknown, fallbackMessage: string): { status: n
   if (/GEMINI_API_KEY is not configured/i.test(raw)) {
     return {
       status: 503,
-      error: 'مفتاح GEMINI_API_KEY غير مضاف في Settings > Secrets. أضفه لتفعيل الذكاء الاصطناعي.',
+      error: 'مفتاح GEMINI_API_KEY غير مضاف في إعدادات البيئة. أضفه لتفعيل الذكاء الاصطناعي.',
     };
   }
   if (/403|PERMISSION_DENIED|API_KEY_INVALID|billing/i.test(raw)) {
     return {
       status: 403,
       error:
-        'المزوّد رفض الطلب لهذا النموذج أو يتطلب مفتاحاً مفعلاً للفوترة في Settings > Secrets.',
+        'تعذر الوصول لهذا النموذج بالمفتاح الحالي. جرّب النموذج القياسي السريع (AFH AI Core) أو تحقق من صلاحية المفتاح.',
     };
   }
   if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
     return {
       status: 429,
-      error: 'تم استنفاد حصة الطلبات المؤقتة للمزوّد. انتظر قليلاً أو فعّل مفتاح فوترة أعلى.',
+      error: 'تم استنفاد حصة الطلبات المؤقتة للمزوّد. انتظر لحظات ثم أعد المحاولة.',
     };
   }
   return { status: 500, error: raw || fallbackMessage };
@@ -123,7 +123,7 @@ function buildModelsCatalog(): AIModelInfo[] {
   const models: AIModelInfo[] = [
     {
       id: 'gemini-4-hydrogen',
-      name: 'AFH Nexus Core (Gemini 4 Hydrogen)',
+      name: 'AFH AI Core (Gemini 4 Hydrogen)',
       provider: 'gemini',
       capabilities: ['chat', 'code', 'vision', 'search'],
       configured: hasGemini,
@@ -132,17 +132,8 @@ function buildModelsCatalog(): AIModelInfo[] {
       descriptionAr: 'النموذج الافتراضي السريع للمحادثة والأكواد وتحليل الملفات وإنتاج المشاهد.',
     },
     {
-      id: 'gemini-4-neon',
-      name: 'AFH Nexus Pro (Gemini 4 Neon)',
-      provider: 'gemini',
-      capabilities: ['chat', 'code', 'vision', 'search'],
-      configured: hasGemini,
-      tier: hasGemini ? 'paid-tier-required' : 'unconfigured',
-      descriptionAr: 'نموذج التفكير العميق للمهام البرمجية والتحليلية المعقدة (قد يتطلب مفتاح فوترة).',
-    },
-    {
       id: 'gemini-3.1-flash-lite',
-      name: 'AFH Nexus Lite (Gemini 3.1 Flash Lite)',
+      name: 'AFH AI Lite (Gemini 3.1 Flash Lite)',
       provider: 'gemini',
       capabilities: ['chat', 'code'],
       configured: hasGemini,
@@ -151,21 +142,12 @@ function buildModelsCatalog(): AIModelInfo[] {
     },
     {
       id: 'gemini-3.1-flash-lite-image',
-      name: 'AFH Image Fast (Nano Banana Lite)',
+      name: 'AFH AI Image (Nano Banana Lite)',
       provider: 'gemini',
       capabilities: ['image'],
       configured: hasGemini,
-      tier: hasGemini ? 'paid-tier-required' : 'unconfigured',
+      tier: hasGemini ? 'standard' : 'unconfigured',
       descriptionAr: 'توليد صور سريع بالذكاء الاصطناعي من الأوامر النصية.',
-    },
-    {
-      id: 'gemini-nano-banana-2.1',
-      name: 'AFH Image Pro (Nano Banana 2.1)',
-      provider: 'gemini',
-      capabilities: ['image'],
-      configured: hasGemini,
-      tier: hasGemini ? 'paid-tier-required' : 'unconfigured',
-      descriptionAr: 'توليد صور عالية الدقة مع دعم تعديل المراجع البصرية.',
     },
     {
       id: 'gemini-3.8-flash-lite-tts',
@@ -237,7 +219,6 @@ const exportJobsStore = new Map<string, ExportJobRecord>();
 
 const VALID_CHAT_MODELS = new Set([
   'gemini-4-hydrogen',
-  'gemini-4-neon',
   'gemini-3.1-flash-lite',
   'gpt-4o-mini',
 ]);
@@ -273,7 +254,7 @@ async function generateStoryboardScenesInternal(params: {
     ? Math.max(2, Math.min(16, topic.split(/[.!\n؟]+/).filter((s) => s.trim()).length || 4))
     : Math.max(3, Math.min(10, Number(sceneCount) || 5));
   const lang = language === 'en' ? 'en' : 'ar';
-  const brand = (brandName || 'AFH Nexus').trim();
+  const brand = (brandName || 'AFH AI').trim();
 
   const videoTypeLabels: Record<string, string> = {
     general: 'فيديو ذكاء اصطناعي وشرح بصري واضح ومنظم',
@@ -328,7 +309,7 @@ Rules:
       contents: prompt,
       config: {
         systemInstruction:
-          'You are an AFH Nexus senior media & motion director. Keep visual headlines concise while keeping voiceover narration natural.',
+          'You are an AFH AI senior media & motion director. Keep visual headlines concise while keeping voiceover narration natural.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -409,13 +390,13 @@ async function startServer() {
   app.use(apiRateLimiter);
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, platform: 'AFH Nexus' });
+    res.json({ ok: true, platform: 'AFH AI' });
   });
 
   app.get('/api/models', (_req, res) => {
     const models = buildModelsCatalog();
     res.json({
-      platform: 'AFH Nexus',
+      platform: 'AFH AI',
       models,
       providers: {
         gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
@@ -601,7 +582,7 @@ async function startServer() {
       const latestUserMsg =
         [...safeMessages].reverse().find((m) => m.role === 'user')?.text?.trim() || '';
       const historyText = safeMessages
-        .map((m) => `${m.role === 'user' ? 'User' : 'AFH Nexus'}: ${String(m.text || '').trim()}`)
+        .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
         .join('\n\n');
 
       // Optional OpenAI path when OPENAI_API_KEY is configured and user selected OpenAI
@@ -620,7 +601,7 @@ async function startServer() {
                 role: 'system',
                 content:
                   systemPrompt ||
-                  'You are AFH Nexus — a helpful, direct, accurate Arabic & English AI assistant. Format code in fenced ```lang blocks and tables in Markdown.',
+                  'You are AFH AI — a helpful, direct, accurate Arabic & English AI assistant. Format code in fenced ```lang blocks and tables in Markdown.',
               },
               ...safeMessages.map((m) => ({
                 role: m.role === 'user' ? 'user' : 'assistant',
@@ -711,11 +692,11 @@ Latest User Request: "${latestUserMsg}"`,
         config: {
           systemInstruction:
             systemPrompt ||
-            `You are "AFH Nexus" ("منصة الذكاء الاصطناعي") — an advanced, honest, direct Arabic & English AI workspace assistant.
+            `You are "AFH AI" ("منصة الذكاء الاصطناعي") — an advanced, honest, direct Arabic & English AI workspace assistant.
 Rules:
 1. Respond cleanly in the user's language (default Arabic) using structured Markdown (headings, lists, tables, math, and fenced \`\`\`language code blocks).
 2. Analyze attached files (PDF, images, audio, video, documents, spreadsheets) accurately and concisely without inventing details not present in the files.
-3. Never use prohibited legacy terms. Your identity is strictly "AFH Nexus".
+3. Never use prohibited legacy terms. Your identity is strictly "AFH AI".
 4. If web search grounding is active, cite concrete verified points cleanly.`,
           ...(tools ? { tools } : {}),
         },
@@ -752,7 +733,7 @@ Rules:
         groundingUrls: groundingUrls.length > 0 ? groundingUrls.slice(0, 6) : undefined,
         videoPlan: isVideoIntent
           ? {
-              title: latestUserMsg.slice(0, 48) || 'فيديو AFH Nexus',
+              title: latestUserMsg.slice(0, 48) || 'فيديو AFH AI',
               topicOrScript: latestUserMsg,
               mode: latestUserMsg.length > 140 ? 'script' : 'topic',
               videoType: 'general',
@@ -802,7 +783,7 @@ Rules:
       const parts: Array<Record<string, unknown>> = [];
 
       const historyText = safeMessages
-        .map((m) => `${m.role === 'user' ? 'User' : 'AFH Nexus'}: ${String(m.text || '').trim()}`)
+        .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
         .join('\n\n');
 
       const latestUserMsg =
@@ -842,10 +823,10 @@ Latest User Prompt: "${latestUserMsg}"`,
           model: selectedModel.startsWith('gpt-') ? 'gemini-4-hydrogen' : selectedModel,
           contents: [{ role: 'user', parts }],
           config: {
-            systemInstruction: `You are "AFH Nexus" ("منصة الذكاء الاصطناعي") — a helpful, direct, capable Arabic & English artificial intelligence assistant.
+            systemInstruction: `You are "AFH AI" ("منصة الذكاء الاصطناعي") — a helpful, direct, capable Arabic & English artificial intelligence assistant.
 Core rules:
 1. Answer general questions, brainstorm, write clean code (inside fenced \`\`\`language code blocks), summarize or analyze attached files (PDF, images, audio, video, docs), and respond naturally in the user's language (default Arabic).
-2. NEVER mention banned legacy phrases or framing. Your identity is strictly "AFH Nexus".
+2. NEVER mention banned legacy phrases or framing. Your identity is strictly "AFH AI".
 3. Factual Verification: If the user asks to verify/fact-check something OR states an obvious factual mistake, set factCheck.hasCorrection = true and clearly provide originalText, issue, and correction. Otherwise set factCheck.hasCorrection = false.
 4. Automated Video / Media Trigger: Set intent = "generate_video" ONLY when the user explicitly asks to create/generate/produce a video, reels, scenes, storyboard, motion presentation, or convert their prompt/file into video scenes. For normal questions, coding, file Q&A, or brainstorming, ALWAYS keep intent = "chat".
 5. When intent = "generate_video", populate videoPlan with concise title, topicOrScript (full script or clear brief in user language), mode ("script" if detailed script provided else "topic"), videoType ("general" | "promo" | "reels" | "story" | "business" | "outro"), subjectMode ("general" | "math" | "science" | "social" | "arabic" | "english"), language ("ar" | "en"), and sceneCount (4..8).`,
@@ -918,7 +899,7 @@ Core rules:
       const validSubjects = ['general', 'math', 'science', 'social', 'arabic', 'english'];
 
       return res.json({
-        reply: String(parsed.reply || 'أهلاً بك في AFH Nexus! كيف يمكنني مساعدتك اليوم؟'),
+        reply: String(parsed.reply || 'أهلاً بك في AFH AI! كيف يمكنني مساعدتك اليوم؟'),
         model: selectedModel,
         intent: parsed.intent === 'generate_video' ? 'generate_video' : 'chat',
         factCheck:
@@ -933,7 +914,7 @@ Core rules:
           parsed.intent === 'generate_video' && parsed.videoPlan
             ? {
                 title: String(
-                  parsed.videoPlan.title || latestUserMsg.slice(0, 48) || 'فيديو AFH Nexus'
+                  parsed.videoPlan.title || latestUserMsg.slice(0, 48) || 'فيديو AFH AI'
                 ),
                 topicOrScript: String(parsed.videoPlan.topicOrScript || latestUserMsg),
                 mode: parsed.videoPlan.mode === 'script' ? 'script' : 'topic',
@@ -985,10 +966,7 @@ Core rules:
       }
 
       const ai = createGeminiClient();
-      const imageModel =
-        model === 'gemini-nano-banana-2.1'
-          ? 'gemini-nano-banana-2.1'
-          : 'gemini-3.1-flash-lite-image';
+      const imageModel = 'gemini-3.1-flash-lite-image';
 
       const safeCount = Math.max(1, Math.min(4, Number(count) || 1));
       // Supported imageConfig aspect ratios: 1:1, 3:4, 4:3, 9:16, 16:9, 3:2, 2:3
@@ -1003,10 +981,7 @@ Core rules:
         '2:3': '2:3',
       };
       const resolvedAspect = ratioMap[aspectRatio || '1:1'] || '1:1';
-      const resolvedSize =
-        imageModel === 'gemini-nano-banana-2.1' && (resolution === '2K' || resolution === '4K')
-          ? resolution
-          : '1K';
+      void resolution;
 
       const styleDirectives: Record<string, string> = {
         realistic: 'photorealistic high-detail photography, natural lighting, crisp focus',
@@ -1040,49 +1015,63 @@ Core rules:
         });
       }
 
-      const generatedImages: Array<{ dataUrl: string; mimeType: string; promptUsed: string }> = [];
-
-      for (let i = 0; i < safeCount; i++) {
+      const generateSingleImage = async () => {
         const response = await withTimeoutAndRetry(
           () =>
             ai.models.generateContent({
               model: imageModel,
-              contents: [{ role: 'user', parts }],
+              contents: { parts: parts as unknown as Array<Record<string, unknown>> },
               config: {
-                responseModalities: ['IMAGE'],
                 imageConfig: {
                   aspectRatio: resolvedAspect,
-                  ...(imageModel === 'gemini-nano-banana-2.1' ? { imageSize: resolvedSize } : {}),
                 },
               },
             }),
-          { timeoutMs: 60_000, retries: 0 }
+          { timeoutMs: 45_000, retries: 0 }
         );
 
         const candidateParts = response.candidates?.[0]?.content?.parts || [];
+        const imgs: Array<{ dataUrl: string; mimeType: string; promptUsed: string }> = [];
         for (const p of candidateParts) {
           if (p.inlineData?.data) {
             const mime = p.inlineData.mimeType || 'image/png';
-            generatedImages.push({
+            imgs.push({
               dataUrl: `data:${mime};base64,${p.inlineData.data}`,
               mimeType: mime,
               promptUsed: fullPrompt,
             });
           }
         }
+        return imgs;
+      };
+
+      const settled = await Promise.allSettled(
+        Array.from({ length: safeCount }, () => generateSingleImage())
+      );
+      const generatedImages: Array<{ dataUrl: string; mimeType: string; promptUsed: string }> = [];
+      let firstRejection: unknown = null;
+      for (const result of settled) {
+        if (result.status === 'fulfilled') {
+          generatedImages.push(...result.value);
+        } else if (!firstRejection) {
+          firstRejection = result.reason;
+        }
       }
 
       if (generatedImages.length === 0) {
+        if (firstRejection) {
+          throw firstRejection;
+        }
         return res.status(502).json({
           error:
-            'لم يُرجع نموذج الصور أي صورة. جرّب تعديل الوصف أو التأكد من صلاحية مفتاح الفوترة في Settings > Secrets.',
+            'لم يُرجع نموذج الصور أي صورة. جرّب تعديل الوصف أو استخدام أسلوب بصري أوضح.',
         });
       }
 
       return res.json({
         model: imageModel,
         aspectRatio: aspectRatio || resolvedAspect,
-        resolution: resolvedSize,
+        resolution: '1K',
         images: generatedImages,
       });
     } catch (err) {
@@ -1153,26 +1142,26 @@ Core rules:
         return res.status(400).json({ error: 'لا يوجد تسجيل صوتي للتحويل إلى نص.' });
       }
 
+      const cleanMimeType =
+        (mimeType || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+
       const ai = createGeminiClient();
       const response = await withTimeoutAndRetry(() =>
         ai.models.generateContent({
           model: 'gemini-3.5-transcribe',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: 'Transcribe this spoken audio accurately in its original language (Arabic or English). Output ONLY the clean spoken transcript text without timestamps or extra commentary.',
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: cleanMimeType.startsWith('audio/') ? cleanMimeType : 'audio/webm',
+                  data: audioBase64.trim(),
                 },
-                {
-                  inlineData: {
-                    mimeType: mimeType || 'audio/webm',
-                    data: audioBase64.trim(),
-                  },
-                },
-              ],
-            },
-          ],
+              },
+              {
+                text: 'Transcribe this spoken audio accurately in its original language (Arabic or English). Output ONLY the clean spoken transcript text without timestamps or extra commentary. If no speech is audible, return an empty string.',
+              },
+            ],
+          },
         })
       );
 
@@ -1436,7 +1425,7 @@ Each stroke has:
 
     const job: ExportJobRecord = {
       id: exportId,
-      title: String(title || 'مشروع AFH Nexus').slice(0, 100),
+      title: String(title || 'مشروع AFH AI').slice(0, 100),
       width: validWidth,
       height: validHeight,
       fps: validFps,
@@ -1653,6 +1642,31 @@ Each stroke has:
     }
   });
 
+  // Guarantee JSON error responses for all /api/* routes (never fall through to HTML)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'مسار الخدمة المطلوب غير موجود.' });
+  });
+
+  app.use(
+    '/api',
+    (
+      err: { status?: number; type?: string; message?: string },
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      if (err?.type === 'entity.too.large' || err?.status === 413) {
+        return res.status(413).json({
+          error: 'حجم الملفات أو الصورة المرجعية كبير جداً (الحد الأقصى 20 ميجابايت).',
+        });
+      }
+      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      return res.status(status).json({
+        error: err?.message || 'حدث خطأ غير متوقع في الخادم.',
+      });
+    }
+  );
+
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -1673,7 +1687,7 @@ Each stroke has:
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`AFH Nexus Workspace running on http://localhost:${PORT}`);
+    console.log(`AFH AI Workspace running on http://localhost:${PORT}`);
   });
 }
 

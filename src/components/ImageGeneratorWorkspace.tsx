@@ -21,6 +21,7 @@ import type {
   ImageResolutionOption,
   ImageStylePreset,
 } from '../types/studio';
+import { safeParseJsonResponse } from '../utils/httpUtils';
 
 interface ImageGeneratorWorkspaceProps {
   images: GeneratedImageItem[];
@@ -122,47 +123,63 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
     setErrorMsg(null);
     setStatusNotice(null);
 
+    const totalToGenerate = Math.max(1, Math.min(4, count));
+    let completedCount = 0;
+
     try {
-      const res = await fetch('/api/generate-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      for (let i = 0; i < totalToGenerate; i++) {
+        if (totalToGenerate > 1) {
+          setStatusNotice(`جاري توليد الصورة ${i + 1} من ${totalToGenerate}...`);
+        }
+        const res = await fetch('/api/generate-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: activePrompt,
+            negativePrompt: negativePrompt.trim() || undefined,
+            style,
+            aspectRatio,
+            resolution,
+            count: 1,
+            model: modelId,
+            referenceImageBase64: refImageBase64 || undefined,
+            referenceMimeType: refMimeType,
+          }),
+        });
+        const data = await safeParseJsonResponse<{
+          images?: Array<{ dataUrl: string; mimeType: string }>;
+          error?: string;
+        }>(res);
+
+        if (!res.ok || !data.images?.length) {
+          throw new Error(data.error || 'تعذر توليد الصورة عبر نموذج الذكاء الاصطناعي.');
+        }
+
+        const now = new Date().toISOString();
+        const created: GeneratedImageItem[] = data.images.map((item, idx) => ({
+          id: `img-${Date.now()}-${i}-${idx}`,
           prompt: activePrompt,
           negativePrompt: negativePrompt.trim() || undefined,
           style,
           aspectRatio,
           resolution,
-          count,
-          model: modelId,
-          referenceImageBase64: refImageBase64 || undefined,
-          referenceMimeType: refMimeType,
-        }),
-      });
-      const data = (await res.json()) as {
-        images?: Array<{ dataUrl: string; mimeType: string }>;
-        error?: string;
-      };
-      if (!res.ok || !data.images?.length) {
-        throw new Error(data.error || 'تعذر توليد الصورة عبر نموذج الذكاء الاصطناعي.');
+          modelId,
+          dataUrl: item.dataUrl,
+          mimeType: item.mimeType || 'image/png',
+          createdAt: now,
+          status: 'ready',
+        }));
+        onAddImages(created);
+        completedCount += created.length;
       }
 
-      const now = new Date().toISOString();
-      const created: GeneratedImageItem[] = data.images.map((item, idx) => ({
-        id: `img-${Date.now()}-${idx}`,
-        prompt: activePrompt,
-        negativePrompt: negativePrompt.trim() || undefined,
-        style,
-        aspectRatio,
-        resolution,
-        modelId,
-        dataUrl: item.dataUrl,
-        mimeType: item.mimeType || 'image/png',
-        createdAt: now,
-        status: 'ready',
-      }));
-      onAddImages(created);
-      setStatusNotice(`تم توليد ${created.length} صورة بنجاح.`);
+      setStatusNotice(`تم توليد ${completedCount} صورة بنجاح.`);
     } catch (err) {
+      if (completedCount > 0) {
+        setStatusNotice(`تم حفظ ${completedCount} صورة في المعرض.`);
+      } else {
+        setStatusNotice(null);
+      }
       setErrorMsg(err instanceof Error ? err.message : 'فشل توليد الصورة.');
     } finally {
       setIsGenerating(false);
@@ -190,7 +207,7 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
   const handleDownloadImage = (img: GeneratedImageItem) => {
     const a = document.createElement('a');
     a.href = img.dataUrl;
-    a.download = `afh-nexus-image-${img.id}.png`;
+    a.download = `afh-ai-image-${img.id}.png`;
     a.click();
   };
 
@@ -198,20 +215,20 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
     <section
       data-testid="image-generator-workspace"
       aria-label="إنشاء الصور بالذكاء الاصطناعي"
-      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F6F8FA]"
+      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F6F8FA] dark:bg-[#0B1120]"
     >
       {/* Controls Panel */}
-      <aside className="w-full lg:w-[370px] xl:w-[400px] shrink-0 bg-white border-b lg:border-b-0 lg:border-e border-[#CBD5E1] overflow-y-auto p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
+      <aside className="w-full lg:w-[370px] xl:w-[400px] shrink-0 bg-white dark:bg-[#0F1B2E] border-b lg:border-b-0 lg:border-e border-[#CBD5E1] dark:border-slate-800 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0] dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-[#2A3890]/10 text-[#2A3890] flex items-center justify-center shrink-0">
-              <ImageIcon className="w-5 h-5 text-[#FF6F61]" />
+            <div className="w-9 h-9 rounded-xl bg-[#13879A]/15 text-[#13879A] flex items-center justify-center shrink-0">
+              <ImageIcon className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-sm font-extrabold text-[#2A3890]">
+              <h1 className="text-sm font-extrabold text-[#2A3890] dark:text-white">
                 إنشاء الصور بالذكاء الاصطناعي
               </h1>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 حوّل أوامرك النصية أو صورك المرجعية إلى صور احترافية عالية الدقة
               </p>
             </div>
@@ -226,7 +243,7 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
           className="space-y-3.5"
         >
           <div className="space-y-1">
-            <label htmlFor="img-prompt-input" className="block text-xs font-bold text-[#2A3890]">
+            <label htmlFor="img-prompt-input" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
               وصف الصورة المطلوبة (Prompt)
             </label>
             <textarea
@@ -234,13 +251,13 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
               rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="مثال: روبوت تقني أنيق داخل مكتب مستقبلي بإضاءة نيون نيلية ومرجانية..."
-              className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none resize-none"
+              placeholder="مثال: روبوت تقني أنيق داخل مكتب مستقبلي بإضاءة نيلية وتركواز..."
+              className="w-full rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none resize-none"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="img-negative-input" className="block text-xs font-bold text-[#2A3890]">
+            <label htmlFor="img-negative-input" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
               عناصر مستبعدة (Negative Prompt — اختياري)
             </label>
             <input
@@ -249,23 +266,22 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
               value={negativePrompt}
               onChange={(e) => setNegativePrompt(e.target.value)}
               placeholder="مثال: نص مشوّه، ضبابية، إضاءة باهتة..."
-              className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
+              className="w-full rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label htmlFor="img-model-select" className="block text-xs font-bold text-[#2A3890]">
+              <label htmlFor="img-model-select" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
                 نموذج التوليد
               </label>
               <select
                 id="img-model-select"
                 value={modelId}
                 onChange={(e) => setModelId(e.target.value)}
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
+                className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none"
               >
-                <option value="gemini-3.1-flash-lite-image">Nano Banana Lite (سريع)</option>
-                <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (دقة عالية)</option>
+                <option value="gemini-3.1-flash-lite-image">AFH AI Image (سريع)</option>
               </select>
             </div>
 
@@ -419,23 +435,23 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
 
       {/* Gallery Canvas Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-        <div className="px-4 sm:px-6 py-3 bg-white border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-6 py-3 bg-white dark:bg-[#0F1B2E] border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#FF6F61]" />
-            <span className="text-xs font-bold text-[#2A3890]">
+            <Sparkles className="w-4 h-4 text-[#13879A]" />
+            <span className="text-xs font-bold text-[#2A3890] dark:text-white">
               معرض الصور المُنشأة ({filteredImages.length})
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="img-gallery-filter" className="text-[11px] text-slate-500">
+            <label htmlFor="img-gallery-filter" className="text-[11px] text-slate-500 dark:text-slate-400">
               تصفية حسب النمط:
             </label>
             <select
               id="img-gallery-filter"
               value={filterStyle}
               onChange={(e) => setFilterStyle(e.target.value)}
-              className="rounded-lg border border-[#CBD5E1] bg-[#F6F8FA] px-2.5 py-1 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
+              className="rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-2.5 py-1 text-xs text-[#2D3748] dark:text-slate-200 focus:border-[#13879A] focus:outline-none"
             >
               <option value="all">الكل ({images.length})</option>
               {STYLE_OPTIONS.map((opt) => (
@@ -450,13 +466,13 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {filteredImages.length === 0 ? (
             <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3">
-              <div className="w-16 h-16 rounded-2xl bg-white border border-[#CBD5E1] flex items-center justify-center text-[#2A3890] shadow-2xs">
-                <ImageIcon className="w-7 h-7 text-[#FF6F61]" />
+              <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 flex items-center justify-center text-[#13879A] shadow-2xs">
+                <ImageIcon className="w-7 h-7" />
               </div>
-              <h2 className="text-base font-extrabold text-[#2A3890]">
+              <h2 className="text-base font-extrabold text-[#2A3890] dark:text-white">
                 لا توجد صور مُنشأة بعد
               </h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 أدخل وصفاً واضحاً في لوحة الإنشاء واختر الأسلوب والمقاس والدقة، ثم اضغط توليد
                 لبناء صورك وحفظها أو استخدامها مباشرة داخل مشاهد الفيديو.
               </p>
@@ -466,7 +482,7 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
               {filteredImages.map((img) => (
                 <article
                   key={img.id}
-                  className="bg-white rounded-2xl border border-[#CBD5E1] overflow-hidden shadow-2xs flex flex-col"
+                  className="bg-white dark:bg-[#162033] rounded-2xl border border-[#CBD5E1] dark:border-slate-700 overflow-hidden shadow-2xs flex flex-col"
                 >
                   <div className="relative aspect-square bg-[#EDF2F7] overflow-hidden group">
                     <img

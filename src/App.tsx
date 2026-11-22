@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar, type WorkspaceView } from './components/TopBar';
+import { DesktopNavySidebar } from './components/DesktopNavySidebar';
 import { AIChatWorkspace } from './components/AIChatWorkspace';
 import { ImageGeneratorWorkspace } from './components/ImageGeneratorWorkspace';
 import { SceneListPanel } from './components/SceneListPanel';
@@ -7,10 +8,8 @@ import { CanvasStage } from './components/CanvasStage';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ReferenceModal, TemplatesModal } from './components/StudioModals';
 import { ExportModal } from './components/ExportModal';
-import { InstallAppModal, OfflineIndicator } from './components/PWAInstallModal';
 import { CloudProjectsModal } from './components/CloudProjectsModal';
 import { StoryboardModal } from './components/StoryboardModal';
-import { PromptExportModal } from './components/PromptExportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpSupportModal } from './components/HelpSupportModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -43,6 +42,7 @@ import {
   findActiveScene,
 } from './engine/timeline';
 import { measureAudioDurationSec } from './engine/audioUtils';
+import { safeParseJsonResponse } from './utils/httpUtils';
 import type {
   AIModelInfo,
   AIVideoCategory,
@@ -63,13 +63,14 @@ import type {
   SubjectMode,
   VoiceName,
   VoiceProvider,
+  WorkspaceNotification,
 } from './types/studio';
 
-const STORAGE_KEY = 'afh_nexus_workspace_v4';
-const LEGACY_STORAGE_KEY = 'afh_ai_workspace_v3';
+const STORAGE_KEY = 'afh_ai_workspace_v5';
+const LEGACY_STORAGE_KEY = 'afh_nexus_workspace_v4';
 const BRAND_PROFILES_KEY = 'afh_brand_profiles_v1';
-const CHAT_SESSIONS_KEY = 'afh_nexus_chats_v2';
-const LEGACY_CHAT_SESSIONS_KEY = 'afh_ai_chats_v1';
+const CHAT_SESSIONS_KEY = 'afh_ai_chats_v3';
+const LEGACY_CHAT_SESSIONS_KEY = 'afh_nexus_chats_v2';
 
 function loadBrandProfiles(): BrandProfile[] {
   try {
@@ -84,9 +85,9 @@ function loadBrandProfiles(): BrandProfile[] {
   return [
     {
       id: 'afh-official-default',
-      name: 'هوية AFH Nexus الرسمية',
+      name: 'هوية AFH AI الرسمية',
       savedAt: '2026-01-01T00:00:00.000Z',
-      brand: { ...EMPTY_INITIAL_PROJECT.brand, brandProfileName: 'هوية AFH Nexus الرسمية' },
+      brand: { ...EMPTY_INITIAL_PROJECT.brand, brandProfileName: 'هوية AFH AI الرسمية' },
     },
   ];
 }
@@ -97,12 +98,22 @@ function loadInitialProject(settings: AppSettings): ProjectState {
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
       if (parsed && Array.isArray(parsed.scenes) && parsed.brand) {
+        const legacyLogos = new Set([
+          '/assets/aistudio/file_00000000b64081f49dbb8faacad9ec7e_12ffc054.png',
+          '/assets/aistudio/file_000000006980820aa20a2eb1bf69ce33_0c432435.png',
+          '/assets/aistudio/unnamed_85d7f1a0.jpg',
+        ]);
+        const nextLogo =
+          parsed.brand.logoDataUrl && !legacyLogos.has(parsed.brand.logoDataUrl)
+            ? parsed.brand.logoDataUrl
+            : EMPTY_INITIAL_PROJECT.brand.logoDataUrl;
         return {
           ...EMPTY_INITIAL_PROJECT,
           ...parsed,
           brand: {
             ...EMPTY_INITIAL_PROJECT.brand,
             ...parsed.brand,
+            logoDataUrl: nextLogo,
             aspectRatio: parsed.brand.aspectRatio || settings.defaultAspectRatio || '9:16',
           },
         };
@@ -146,7 +157,7 @@ export default function App() {
     () => loadInitialProject(loadAppSettings()).scenes[0]?.id ?? ''
   );
 
-  // Chat sessions state (AFH Nexus primary workspace)
+  // Chat sessions state (AFH AI primary workspace)
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(() => loadInitialChatSessions());
   const [activeChatId, setActiveChatId] = useState<string>(() => loadInitialChatSessions()[0].id);
   const [composerText, setComposerText] = useState('');
@@ -164,6 +175,18 @@ export default function App() {
 
   // Active workspace view ('chat' | 'images' | 'production')
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(settings.defaultWorkspace);
+
+  // Workspace notifications feed
+  const [notifications, setNotifications] = useState<WorkspaceNotification[]>([
+    {
+      id: 'notif-welcome',
+      title: 'مرحباً بك في منصة AFH AI',
+      message: 'يمكنك بدء محادثة ذكية، إنشاء صور احترافية، أو إنتاج مشاهد فيديو متكاملة.',
+      type: 'info',
+      createdAt: new Date().toISOString(),
+      read: false,
+    },
+  ]);
 
   // Timeline playback state
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
@@ -185,10 +208,8 @@ export default function App() {
   const [isReferenceOpen, setIsReferenceOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [isInstallOpen, setIsInstallOpen] = useState(false);
   const [isCloudProjectsOpen, setIsCloudProjectsOpen] = useState(false);
   const [isStoryboardOpen, setIsStoryboardOpen] = useState(false);
-  const [isPromptExportOpen, setIsPromptExportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [activeCloudProjectId, setActiveCloudProjectId] = useState<number | null>(null);
@@ -196,7 +217,9 @@ export default function App() {
 
   const layoutMode = useViewportLayout();
   const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
+  const [mobileProductionTab, setMobileProductionTab] = useState<'scenes' | 'brand' | 'voice' | null>(null);
   const [mobileShowDesignEditor, setMobileShowDesignEditor] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [tabletTab, setTabletTab] = useState<TabletDrawerTab>('scenes');
 
   const cloudAuth = useCloudAuth();
@@ -217,6 +240,23 @@ export default function App() {
     saveAppSettings(settings);
   }, [settings]);
 
+  const pushNotification = useCallback(
+    (title: string, message: string, type: WorkspaceNotification['type'] = 'info') => {
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          message,
+          type,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+        ...prev.slice(0, 19),
+      ]);
+    },
+    []
+  );
+
   const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -227,6 +267,19 @@ export default function App() {
         setIsTemporaryChat(patch.temporaryChatDefault);
       }
       return next;
+    });
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    setSettings((prev) => {
+      const prefersDark =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const currentlyDark = prev.theme === 'dark' || (prev.theme === 'system' && prefersDark);
+      return {
+        ...prev,
+        theme: currentlyDark ? 'light' : 'dark',
+      };
     });
   }, []);
 
@@ -249,12 +302,18 @@ export default function App() {
   useEffect(() => {
     let active = true;
     fetch('/api/models')
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) =>
+        res.ok
+          ? safeParseJsonResponse<{ models?: AIModelInfo[]; defaultModel?: string }>(res)
+          : null
+      )
       .then((data: { models?: AIModelInfo[]; defaultModel?: string } | null) => {
         if (!active || !data?.models) return;
         setModels(data.models);
-        if (data.defaultModel && !data.models.some((m) => m.id === selectedModel)) {
-          setSelectedModel(data.defaultModel);
+        const fallbackModel =
+          data.defaultModel || data.models.find((m) => m.isDefault)?.id || data.models[0]?.id;
+        if (fallbackModel && !data.models.some((m) => m.id === selectedModel)) {
+          setSelectedModel(fallbackModel);
         }
       })
       .catch(() => {
@@ -270,10 +329,10 @@ export default function App() {
     try {
       const res = await fetch('/api/elevenlabs/voices');
       if (!res.ok) return;
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         configured?: boolean;
         voices?: ElevenLabsVoiceOption[];
-      };
+      }>(res);
       setElevenLabsConfigured(Boolean(data.configured));
       if (Array.isArray(data.voices) && data.voices.length > 0) {
         setElevenLabsVoices(data.voices);
@@ -431,7 +490,7 @@ export default function App() {
 
   const handleSaveBrandProfile = useCallback(
     (name: string) => {
-      const cleanName = name.trim() || 'هوية AFH Nexus';
+      const cleanName = name.trim() || 'هوية AFH AI';
       const nowIso = new Date().toISOString();
       const snapshotBrand: BrandConfig = {
         ...project.brand,
@@ -482,9 +541,12 @@ export default function App() {
   }, []);
 
   const handleAddScene = useCallback(() => {
+    setIsPlaying(false);
     setProject((prev) => {
       const nextScene = createBlankScene(prev.scenes.length);
+      const prevTotal = computeTimeline(prev.scenes).totalDurationSec;
       setActiveSceneId(nextScene.id);
+      setCurrentTimeSec(prevTotal + nextScene.durationSec * 0.55);
       return { ...prev, scenes: [...prev.scenes, nextScene] };
     });
   }, []);
@@ -557,7 +619,7 @@ export default function App() {
   const openProductionView = useCallback(() => {
     if (layoutMode === 'mobile') {
       setWorkspaceView('chat');
-      setMobileTab('scenes');
+      setMobileProductionTab('scenes');
     } else {
       setWorkspaceView('production');
     }
@@ -568,9 +630,14 @@ export default function App() {
       if (prefillPrompt) {
         setImagesInitialPrompt(prefillPrompt);
       }
-      setWorkspaceView('images');
+      if (layoutMode === 'mobile') {
+        setMobileProductionTab(null);
+        setMobileTab('images');
+      } else {
+        setWorkspaceView('images');
+      }
     },
-    []
+    [layoutMode]
   );
 
   const handleApplyTemplate = useCallback(
@@ -596,7 +663,8 @@ export default function App() {
     setAiError(null);
     setAudioError(null);
     setSketchError(null);
-  }, []);
+    pushNotification('مشروع جديد', 'تم تصفير المشروع إلى 0 مشاهد جاهزاً للبدء.', 'info');
+  }, [pushNotification]);
 
   const handleLoadCloudProject = useCallback(
     (id: number, projectData: ProjectState) => {
@@ -617,9 +685,10 @@ export default function App() {
         setActiveSceneId('');
         setCurrentTimeSec(0);
       }
+      pushNotification('فتح مشروع سحابي', `تم تحميل مشروع "${projectData.title || 'بدون عنوان'}".`, 'success');
       openProductionView();
     },
-    [openProductionView]
+    [openProductionView, pushNotification]
   );
 
   const handleGenerateStoryboard = useCallback(
@@ -640,7 +709,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             topic,
-            brandName: project.brand.bottomTitle || project.brand.topTitle || 'AFH Nexus',
+            brandName: project.brand.bottomTitle || project.brand.topTitle || 'AFH AI',
             sceneCount,
             language,
             mode,
@@ -648,11 +717,11 @@ export default function App() {
             subjectMode,
           }),
         });
-        const data = (await res.json()) as {
+        const data = await safeParseJsonResponse<{
           title?: string;
           scenes?: Scene[];
           error?: string;
-        };
+        }>(res);
         if (!res.ok) {
           throw new Error(data.error || 'تعذر إنشاء المشاهد.');
         }
@@ -776,8 +845,8 @@ export default function App() {
           });
 
           if (!res.ok || !res.body) {
-            const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-            throw new Error(errJson.error || 'تعذر الاتصال بخدمة AFH Nexus.');
+            const errJson = await safeParseJsonResponse<{ error?: string }>(res);
+            throw new Error(errJson.error || 'تعذر الاتصال بخدمة AFH AI.');
           }
 
           const reader = res.body.getReader();
@@ -793,10 +862,64 @@ export default function App() {
             language?: 'ar' | 'en';
             sceneCount?: number;
           };
-          let metaIntent: 'chat' | 'generate_video' = 'chat';
-          let metaVideoPlan: StreamedVideoPlan | undefined;
-          let factCheck: FactCheckAlert | undefined;
-          let groundingUrls: GroundingSource[] | undefined;
+          const streamMeta: {
+            intent: 'chat' | 'generate_video';
+            videoPlan?: StreamedVideoPlan;
+            factCheck?: FactCheckAlert;
+            groundingUrls?: GroundingSource[];
+          } = { intent: 'chat' };
+          let currentEvent = '';
+
+          const processSseLine = (rawLine: string) => {
+            const line = rawLine.trim();
+            if (!line) {
+              currentEvent = '';
+              return;
+            }
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+              return;
+            }
+            if (!line.startsWith('data:')) return;
+            const payloadStr = line.slice(5).trim();
+            if (!payloadStr || payloadStr === '[DONE]') return;
+
+            try {
+              const evt = JSON.parse(payloadStr) as {
+                type?: string;
+                delta?: string;
+                text?: string;
+                reply?: string;
+                intent?: 'chat' | 'generate_video';
+                videoPlan?: StreamedVideoPlan;
+                factCheck?: FactCheckAlert;
+                groundingUrls?: GroundingSource[];
+                error?: string;
+              };
+              const deltaText = evt.delta ?? evt.text;
+              if ((currentEvent === 'chunk' || evt.type === 'delta' || Boolean(deltaText)) && deltaText) {
+                fullText += deltaText;
+                addOrUpdateAssistant({ content: fullText });
+              }
+              if (currentEvent === 'done' || evt.type === 'meta') {
+                if (!fullText && evt.reply) {
+                  fullText = evt.reply;
+                  addOrUpdateAssistant({ content: fullText });
+                }
+                if (evt.intent) streamMeta.intent = evt.intent;
+                if (evt.videoPlan) streamMeta.videoPlan = evt.videoPlan;
+                if (evt.factCheck) streamMeta.factCheck = evt.factCheck;
+                if (evt.groundingUrls) streamMeta.groundingUrls = evt.groundingUrls;
+              }
+              if ((currentEvent === 'error' || evt.type === 'error') && evt.error) {
+                throw new Error(evt.error);
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
+                if (!parseErr.message.includes('JSON')) throw parseErr;
+              }
+            }
+          };
 
           while (true) {
             const { value, done } = await reader.read();
@@ -807,48 +930,21 @@ export default function App() {
             buffer = lines.pop() ?? '';
 
             for (const rawLine of lines) {
-              const line = rawLine.trim();
-              if (!line.startsWith('data:')) continue;
-              const payloadStr = line.slice(5).trim();
-              if (!payloadStr || payloadStr === '[DONE]') continue;
-
-              try {
-                const evt = JSON.parse(payloadStr) as {
-                  type?: string;
-                  text?: string;
-                  intent?: 'chat' | 'generate_video';
-                  videoPlan?: StreamedVideoPlan;
-                  factCheck?: FactCheckAlert;
-                  groundingUrls?: GroundingSource[];
-                  error?: string;
-                };
-                if (evt.type === 'delta' && evt.text) {
-                  fullText += evt.text;
-                  addOrUpdateAssistant({ content: fullText });
-                } else if (evt.type === 'meta') {
-                  if (evt.intent) metaIntent = evt.intent;
-                  if (evt.videoPlan) metaVideoPlan = evt.videoPlan;
-                  if (evt.factCheck) factCheck = evt.factCheck;
-                  if (evt.groundingUrls) groundingUrls = evt.groundingUrls;
-                } else if (evt.type === 'error' && evt.error) {
-                  throw new Error(evt.error);
-                }
-              } catch (parseErr) {
-                if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
-                  if (!parseErr.message.includes('JSON')) throw parseErr;
-                }
-              }
+              processSseLine(rawLine);
             }
+          }
+          if (buffer.trim()) {
+            processSseLine(buffer);
           }
 
           let mediaCard: GeneratedMediaCard | undefined;
           const shouldBuildVideo =
             options?.forceVideo ||
-            metaIntent === 'generate_video' ||
+            streamMeta.intent === 'generate_video' ||
             detectVideoGenerationIntent(userText);
 
           if (shouldBuildVideo) {
-            const plan = metaVideoPlan;
+            const plan = streamMeta.videoPlan;
             const generated = await handleGenerateStoryboard(
               plan?.topicOrScript || userText,
               plan?.sceneCount || 5,
@@ -861,9 +957,9 @@ export default function App() {
           }
 
           addOrUpdateAssistant({
-            content: fullText || 'تم تنفيذ طلبك عبر AFH Nexus بنجاح.',
-            factCheck,
-            groundingUrls,
+            content: fullText || 'تم تنفيذ طلبك عبر AFH AI بنجاح.',
+            factCheck: streamMeta.factCheck,
+            groundingUrls: streamMeta.groundingUrls,
             mediaCard,
           });
           return fullText;
@@ -876,7 +972,7 @@ export default function App() {
           body: JSON.stringify(requestPayload),
           signal: controller.signal,
         });
-        const data = (await res.json()) as {
+        const data = await safeParseJsonResponse<{
           reply?: string;
           intent?: 'chat' | 'generate_video';
           factCheck?: FactCheckAlert;
@@ -891,10 +987,10 @@ export default function App() {
             sceneCount: number;
           };
           error?: string;
-        };
+        }>(res);
 
         if (!res.ok) {
-          throw new Error(data.error || 'تعذر الاتصال بخدمة AFH Nexus.');
+          throw new Error(data.error || 'تعذر الاتصال بخدمة AFH AI.');
         }
 
         let mediaCard: GeneratedMediaCard | undefined;
@@ -916,7 +1012,7 @@ export default function App() {
           if (generated) mediaCard = generated;
         }
 
-        const replyText = data.reply || 'تم تنفيذ طلبك عبر AFH Nexus بنجاح.';
+        const replyText = data.reply || 'تم تنفيذ طلبك عبر AFH AI بنجاح.';
         addOrUpdateAssistant({
           content: replyText,
           factCheck: data.factCheck,
@@ -1086,6 +1182,7 @@ export default function App() {
     setChatSessions((prev) => [fresh, ...prev]);
     setActiveChatId(fresh.id);
     setChatError(null);
+    setMobileProductionTab(null);
     if (layoutMode === 'mobile') {
       setWorkspaceView('chat');
       setMobileTab('chat');
@@ -1144,13 +1241,6 @@ export default function App() {
     });
   }, [activeChatSession.id, activeChatSession.messages.length]);
 
-  const handleShareChat = useCallback(() => {
-    const text = activeChatSession.messages
-      .map((m) => `${m.role === 'user' ? 'المستخدم' : 'AFH Nexus'}:\n${m.content}`)
-      .join('\n\n---\n\n');
-    const summary = text || `محادثة AFH Nexus: ${activeChatSession.title}`;
-    navigator.clipboard?.writeText(summary).catch(() => {});
-  }, [activeChatSession]);
 
   const handleClearTemporaryChats = useCallback(() => {
     setChatSessions((prev) => {
@@ -1183,7 +1273,7 @@ export default function App() {
       const newScene: Scene = {
         ...createBlankScene(project.scenes.length),
         headline: img.prompt.slice(0, 46),
-        subline: 'تم التوليد بالذكاء الاصطناعي عبر AFH Nexus',
+        subline: 'تم التوليد بالذكاء الاصطناعي عبر AFH AI',
         narration: img.prompt.slice(0, 140),
         customImageDataUrl: img.dataUrl,
         imageRevealMode: 'outline-then-color',
@@ -1240,11 +1330,11 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ prompt }),
         });
-        const data = (await res.json()) as {
+        const data = await safeParseJsonResponse<{
           label?: string;
           strokes?: CustomStroke[];
           error?: string;
-        };
+        }>(res);
         if (!res.ok || !data.strokes?.length) {
           throw new Error(data.error || 'تعذر توليد الرسمة.');
         }
@@ -1280,11 +1370,11 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         audioBase64?: string;
         mimeType?: string;
         error?: string;
-      };
+      }>(res);
       if (!res.ok || !data.audioBase64) {
         throw new Error(data.error || 'فشل توليد التعليق الصوتي.');
       }
@@ -1489,15 +1579,13 @@ export default function App() {
       setIsPlaying(false);
       setIsExportOpen(true);
     },
-    onOpenPromptExport: () => setIsPromptExportOpen(true),
-    onOpenReference: () => setIsReferenceOpen(true),
-    onOpenSettings: () => setIsSettingsOpen(true),
     onOpenHelp: () => setIsHelpOpen(true),
-    onOpenInstallApp: () => setIsInstallOpen(true),
     onResetProject: handleResetProject,
     composerText,
     onChangeComposerText: setComposerText,
     isDictating: voiceAssistant.isDictating,
+    isTranscribing: voiceAssistant.isTranscribing,
+    micLevel: voiceAssistant.micLevel,
     onToggleDictation: voiceAssistant.toggleDictation,
     liveState: voiceAssistant.liveState,
     isLiveMuted: voiceAssistant.isLiveMuted,
@@ -1509,7 +1597,9 @@ export default function App() {
     onInterruptLiveVoice: voiceAssistant.interruptAndReplyNow,
     onToggleLiveMute: voiceAssistant.toggleLiveMute,
     onSpeakMessage: voiceAssistant.speakMessage,
-    sidebarCollapsedDefault: settings.sidebarCollapsedDefault,
+    brandLogoDataUrl: settings.brandLogoDataUrl,
+    isMobileDrawerOpen,
+    onCloseMobileDrawer: () => setIsMobileDrawerOpen(false),
   };
 
   const imageWorkspaceNode = (
@@ -1525,69 +1615,142 @@ export default function App() {
     />
   );
 
+  const topBarNode = (
+    <TopBar
+      layoutMode={layoutMode}
+      workspaceView={workspaceView}
+      onChangeWorkspaceView={setWorkspaceView}
+      onNewChat={handleNewChat}
+      models={models}
+      selectedModel={selectedModel}
+      onChangeModel={setSelectedModel}
+      theme={settings.theme}
+      onToggleTheme={handleToggleTheme}
+      notifications={notifications}
+      onMarkAllNotificationsRead={() =>
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+      }
+      onClearNotifications={() => setNotifications([])}
+      user={cloudAuth.user}
+      onSignIn={cloudAuth.signInWithGoogle}
+      onSignOut={cloudAuth.signOutUser}
+      onOpenSettings={() => setIsSettingsOpen(true)}
+      onOpenExport={() => {
+        setIsPlaying(false);
+        setIsExportOpen(true);
+      }}
+      onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
+      onOpenMobileDrawer={() => setIsMobileDrawerOpen(true)}
+      brandLogoDataUrl={settings.brandLogoDataUrl}
+      sceneCount={project.scenes.length}
+    />
+  );
+
   return (
     <div
       data-layout-mode={layoutMode}
       data-density={settings.density}
       className={`${
         layoutMode === 'mobile' ? 'h-[100dvh]' : 'h-screen'
-      } flex flex-col bg-[#E2E4F0] text-[#2D3748] overflow-hidden`}
+      } flex ${
+        layoutMode === 'desktop' ? 'flex-row' : 'flex-col'
+      } bg-[#E2E4F0] dark:bg-[#0B1120] text-[#2D3748] dark:text-slate-100 overflow-hidden`}
     >
-      <TopBar
-        layoutMode={layoutMode}
-        workspaceView={workspaceView}
-        onChangeWorkspaceView={setWorkspaceView}
-        onNewChat={handleNewChat}
-        activeChatTitle={activeChatSession.title}
-        isTemporaryChat={isTemporaryChat}
-        onToggleTemporaryChat={handleToggleTemporaryChat}
-        onShareChat={handleShareChat}
-        models={models}
-        selectedModel={selectedModel}
-        onChangeModel={setSelectedModel}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenHelp={() => setIsHelpOpen(true)}
-        onOpenTemplates={() => setIsTemplatesOpen(true)}
-        onOpenReference={() => setIsReferenceOpen(true)}
-        onOpenPromptExport={() => setIsPromptExportOpen(true)}
-        onResetProject={handleResetProject}
-        onOpenExport={() => {
-          setIsPlaying(false);
-          setIsExportOpen(true);
-        }}
-        onOpenInstallApp={() => setIsInstallOpen(true)}
-        onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
-        isSignedIn={Boolean(cloudAuth.user)}
-        totalDurationSec={totalDurationSec}
-        sceneCount={project.scenes.length}
-        aspectRatio={project.brand.aspectRatio}
-        customWidth={project.brand.customWidth}
-        customHeight={project.brand.customHeight}
-      />
+      {layoutMode === 'desktop' && (
+        <DesktopNavySidebar
+          workspaceView={workspaceView}
+          onChangeWorkspaceView={setWorkspaceView}
+          sessions={chatSessions}
+          activeSessionId={activeChatId}
+          onSelectSession={(id) => {
+            setActiveChatId(id);
+            setWorkspaceView('chat');
+          }}
+          onNewChat={handleNewChat}
+          onDeleteSession={handleDeleteChatSession}
+          onTogglePinSession={handleTogglePinSession}
+          onRenameSession={handleRenameSession}
+          sceneCount={project.scenes.length}
+          onOpenStoryboard={() => setIsStoryboardOpen(true)}
+          onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
+          onOpenExport={() => {
+            setIsPlaying(false);
+            setIsExportOpen(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          brandLogoDataUrl={settings.brandLogoDataUrl}
+        />
+      )}
+
+      {layoutMode === 'desktop' ? (
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {topBarNode}
+          <main className="flex-1 flex flex-row min-h-0 overflow-hidden">
+            {workspaceView === 'chat' ? (
+              <AIChatWorkspace {...chatWorkspaceProps} />
+            ) : workspaceView === 'images' ? (
+              imageWorkspaceNode
+            ) : (
+              <>
+                <SceneListPanel {...sceneListProps} />
+                <CanvasStage {...canvasStageProps} />
+                <InspectorPanel {...inspectorProps} />
+              </>
+            )}
+          </main>
+        </div>
+      ) : (
+        topBarNode
+      )}
 
       {layoutMode === 'mobile' && (
         <>
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {workspaceView === 'images' ? (
-              <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-16">
-                {imageWorkspaceNode}
-              </div>
-            ) : mobileTab === 'chat' ? (
-              <AIChatWorkspace {...chatWorkspaceProps} />
-            ) : (
+            {mobileProductionTab !== null ? (
               <>
+                <div className="px-3 py-2 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileProductionTab(null)}
+                    className="px-2.5 py-1 rounded-lg bg-[#EDF2F7] dark:bg-slate-800 text-[#2A3890] dark:text-[#00BFB2] text-xs font-bold cursor-pointer"
+                  >
+                    → عودة للمحادثة
+                  </button>
+                  <div className="flex items-center gap-1 p-0.5 bg-[#EDF2F7] dark:bg-slate-800 rounded-lg">
+                    {(
+                      [
+                        { id: 'scenes', label: 'المشاهد' },
+                        { id: 'brand', label: 'الهوية' },
+                        { id: 'voice', label: 'الصوت' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setMobileProductionTab(t.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                          mobileProductionTab === t.id
+                            ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <CanvasStage {...canvasStageProps} />
                 <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-24 space-y-3">
-                  {mobileTab === 'scenes' && (
+                  {mobileProductionTab === 'scenes' && (
                     <>
-                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#E2E8F0] rounded-xl">
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#E2E8F0] dark:bg-slate-800 rounded-xl">
                         <button
                           type="button"
                           onClick={() => setMobileShowDesignEditor(false)}
                           className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                             !mobileShowDesignEditor
-                              ? 'bg-white text-[#2A3890] shadow-xs'
-                              : 'text-[#2D3748]/80'
+                              ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
+                              : 'text-[#2D3748]/80 dark:text-slate-300'
                           }`}
                         >
                           المشاهد ({project.scenes.length})
@@ -1597,8 +1760,8 @@ export default function App() {
                           onClick={() => setMobileShowDesignEditor(true)}
                           className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                             mobileShowDesignEditor
-                              ? 'bg-white text-[#2A3890] shadow-xs'
-                              : 'text-[#2D3748]/80'
+                              ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
+                              : 'text-[#2D3748]/80 dark:text-slate-300'
                           }`}
                         >
                           تصميم المشهد
@@ -1611,42 +1774,72 @@ export default function App() {
                       )}
                     </>
                   )}
-                  {mobileTab === 'brand' && (
+                  {mobileProductionTab === 'brand' && (
                     <InspectorPanel {...inspectorProps} activeTabOverride="brand" hideTabBar />
                   )}
-                  {mobileTab === 'voice' && (
+                  {mobileProductionTab === 'voice' && (
                     <InspectorPanel {...inspectorProps} activeTabOverride="voice" hideTabBar />
-                  )}
-                  {mobileTab === 'more' && (
-                    <MobileMorePanel
-                      sceneCount={project.scenes.length}
-                      totalDurationSec={totalDurationSec}
-                      aspectRatio={project.brand.aspectRatio}
-                      customWidth={project.brand.customWidth}
-                      customHeight={project.brand.customHeight}
-                      onOpenImagesWorkspace={() => openImagesWorkspace()}
-                      onOpenTemplates={() => setIsTemplatesOpen(true)}
-                      onOpenStoryboard={() => setIsStoryboardOpen(true)}
-                      onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
-                      onOpenReference={() => setIsReferenceOpen(true)}
-                      onOpenPromptExport={() => setIsPromptExportOpen(true)}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
-                      onOpenHelp={() => setIsHelpOpen(true)}
-                      onOpenInstallApp={() => setIsInstallOpen(true)}
-                      onResetProject={handleResetProject}
-                    />
                   )}
                 </div>
               </>
+            ) : mobileTab === 'chat' ? (
+              <AIChatWorkspace {...chatWorkspaceProps} />
+            ) : mobileTab === 'images' ? (
+              <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-16">
+                {imageWorkspaceNode}
+              </div>
+            ) : mobileTab === 'projects' ? (
+              <CloudProjectsModal
+                isOpen={true}
+                inlineMode={true}
+                onClose={() => setMobileTab('chat')}
+                user={cloudAuth.user}
+                isAuthLoading={cloudAuth.isAuthLoading}
+                isSigningIn={cloudAuth.isSigningIn}
+                authError={cloudAuth.authError}
+                onSignIn={cloudAuth.signInWithGoogle}
+                onSignOut={cloudAuth.signOutUser}
+                getIdToken={cloudAuth.getIdToken}
+                currentProject={project}
+                activeCloudProjectId={activeCloudProjectId}
+                onChangeProjectTitle={(title) =>
+                  setProject((prev) => ({ ...prev, title }))
+                }
+                onLoadCloudProject={handleLoadCloudProject}
+                onSetActiveCloudProjectId={setActiveCloudProjectId}
+                onCreateNewProject={handleResetProject}
+                onNotify={pushNotification}
+              />
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-24">
+                <MobileMorePanel
+                  sceneCount={project.scenes.length}
+                  totalDurationSec={totalDurationSec}
+                  aspectRatio={project.brand.aspectRatio}
+                  customWidth={project.brand.customWidth}
+                  customHeight={project.brand.customHeight}
+                  onOpenProductionView={() => setMobileProductionTab('scenes')}
+                  onOpenTemplates={() => setIsTemplatesOpen(true)}
+                  onOpenStoryboard={() => setIsStoryboardOpen(true)}
+                  onOpenExport={() => {
+                    setIsPlaying(false);
+                    setIsExportOpen(true);
+                  }}
+                  onOpenReference={() => setIsReferenceOpen(true)}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                  onOpenHelp={() => setIsHelpOpen(true)}
+                  onResetProject={handleResetProject}
+                />
+              </div>
             )}
           </main>
           <MobileBottomNav
             activeTab={mobileTab}
             onChangeTab={(tab) => {
+              setMobileProductionTab(null);
               setWorkspaceView('chat');
               setMobileTab(tab);
             }}
-            sceneCount={project.scenes.length}
           />
         </>
       )}
@@ -1665,8 +1858,6 @@ export default function App() {
                 onChangeTab={setTabletTab}
                 sceneCount={project.scenes.length}
                 onOpenReference={() => setIsReferenceOpen(true)}
-                onOpenPromptExport={() => setIsPromptExportOpen(true)}
-                onOpenInstallApp={() => setIsInstallOpen(true)}
                 onResetProject={handleResetProject}
               >
                 {tabletTab === 'scenes' ? (
@@ -1675,22 +1866,6 @@ export default function App() {
                   <InspectorPanel {...inspectorProps} activeTabOverride={tabletTab} hideTabBar />
                 )}
               </TabletWorkspaceDrawer>
-            </>
-          )}
-        </main>
-      )}
-
-      {layoutMode === 'desktop' && (
-        <main className="flex-1 flex flex-row min-h-0 overflow-hidden">
-          {workspaceView === 'chat' ? (
-            <AIChatWorkspace {...chatWorkspaceProps} />
-          ) : workspaceView === 'images' ? (
-            imageWorkspaceNode
-          ) : (
-            <>
-              <SceneListPanel {...sceneListProps} />
-              <CanvasStage {...canvasStageProps} />
-              <InspectorPanel {...inspectorProps} />
             </>
           )}
         </main>
@@ -1706,12 +1881,6 @@ export default function App() {
         onDuplicateScene={handleDuplicateScene}
         onDeleteScene={handleDeleteScene}
         onReorderScenes={handleReorderScenes}
-      />
-
-      <PromptExportModal
-        isOpen={isPromptExportOpen}
-        onClose={() => setIsPromptExportOpen(false)}
-        project={project}
       />
 
       <ReferenceModal
@@ -1730,11 +1899,6 @@ export default function App() {
         onClose={() => setIsExportOpen(false)}
         project={project}
         defaultFps={settings.defaultFps}
-      />
-
-      <InstallAppModal
-        isOpen={isInstallOpen}
-        onClose={() => setIsInstallOpen(false)}
       />
 
       <SettingsModal
@@ -1771,9 +1935,8 @@ export default function App() {
         onLoadCloudProject={handleLoadCloudProject}
         onSetActiveCloudProjectId={setActiveCloudProjectId}
         onCreateNewProject={handleResetProject}
+        onNotify={pushNotification}
       />
-
-      <OfflineIndicator />
     </div>
   );
 }

@@ -110,17 +110,17 @@ export const StoryboardModal: React.FC<StoryboardModalProps> = ({
       aria-labelledby="storyboard-modal-title"
       className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div className="bg-white rounded-2xl border border-[#CBD5E1] max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
-        <div className="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-[#162033] rounded-2xl border border-[#CBD5E1] dark:border-slate-700 max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="px-5 py-4 border-b border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3 shrink-0">
           <div>
-            <h3 id="storyboard-modal-title" className="text-base font-bold text-[#2A3890]">
+            <h3 id="storyboard-modal-title" className="text-base font-bold text-[#2A3890] dark:text-white">
               مخطط المشاهد ومزامنة الكلام ({rows.length} مشاهد ·{' '}
-              <span dir="ltr" className="font-mono-tabular text-[#FF6F61]">
+              <span dir="ltr" className="font-mono-tabular text-[#13879A] dark:text-[#00BFB2]">
                 {totalSec.toFixed(1)}s
               </span>
               )
             </h3>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
               رتّب المشاهد بالسحب والإفلات، عدّل النصوص والمدد، وعاين كل مشهد قبل التصدير النهائي.
             </p>
           </div>
@@ -128,20 +128,20 @@ export const StoryboardModal: React.FC<StoryboardModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق مخطط المشاهد"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] dark:hover:text-white hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#F6F8FA]">
+        <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#F6F8FA] dark:bg-[#0B1120]">
           {rows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-white p-8 text-center space-y-2">
-              <p className="text-sm font-bold text-[#2A3890]">
+            <div className="rounded-xl border border-dashed border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] p-8 text-center space-y-2">
+              <p className="text-sm font-bold text-[#2A3890] dark:text-white">
                 لا توجد مشاهد في المخطط بعد (0 مشاهد)
               </p>
-              <p className="text-xs text-slate-600">
-                أضف مشهداً يدوياً أو اطلب من AFH Nexus توليد المشاهد ثم راجعها ورتبها من هنا.
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                أضف مشهداً يدوياً أو اطلب من AFH AI توليد المشاهد ثم راجعها ورتبها من هنا.
               </p>
             </div>
           ) : (
@@ -183,7 +183,7 @@ export const StoryboardModal: React.FC<StoryboardModalProps> = ({
                         ) : rawScene.layout === 'logo-top-text-bottom' ? (
                           <img
                             src={project.brand.logoDataUrl || OFFICIAL_AFH_LOGO_PATH}
-                            alt="AFH Nexus"
+                            alt="AFH AI"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).src = FALLBACK_AFH_LOGO_PATH;
                             }}

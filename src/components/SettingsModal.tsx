@@ -1,14 +1,20 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Check,
   Cpu,
   Database,
   Film,
   Mic,
   Palette,
+  RotateCcw,
   Settings,
+  Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
+import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_LOGO_PATH } from '../data/presets';
+import { AFH_COLORS, BRAND_COLOR_PRESETS } from '../theme/designTokens';
 import type {
   AIModelInfo,
   AppSettings,
@@ -34,7 +40,7 @@ type SettingsTab = 'general' | 'appearance' | 'ai' | 'voice' | 'media' | 'storag
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'general', label: 'عام', icon: Settings },
-  { id: 'appearance', label: 'المظهر', icon: Palette },
+  { id: 'appearance', label: 'المظهر والهوية', icon: Palette },
   { id: 'ai', label: 'الذكاء الاصطناعي', icon: Cpu },
   { id: 'voice', label: 'الصوت', icon: Mic },
   { id: 'media', label: 'الإعلام والفيديو', icon: Film },
@@ -53,26 +59,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [notice, setNotice] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
+
+  const previewLogo = settings.brandLogoDataUrl || OFFICIAL_AFH_LOGO_PATH;
+  const previewPrimary = settings.brandPrimaryColor || AFH_COLORS.royalBlue;
+  const previewBlue = settings.brandStrongBlue || AFH_COLORS.strongBlue;
+  const previewNavy = settings.brandNavyColor || AFH_COLORS.navy;
+  const previewTurquoise = settings.brandTurquoiseColor || AFH_COLORS.turquoise;
+
+  const handleUploadBrandLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setNotice('حجم الشعار يتجاوز 4 ميجابايت.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateSettings({ brandLogoDataUrl: reader.result });
+        setNotice('تم تحديث شعار الهوية بنجاح وتطبيقه على الواجهة.');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div className="bg-white rounded-2xl border border-[#CBD5E1] max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
-        <div className="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-[#162033] rounded-2xl border border-[#CBD5E1] dark:border-slate-700 max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="px-5 py-4 border-b border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
-            <Settings className="w-5 h-5 text-[#FF6F61]" />
+            <Settings className="w-5 h-5 text-[#13879A]" />
             <div>
-              <h2 id="settings-modal-title" className="text-base font-bold text-[#2A3890]">
-                إعدادات منصة <span dir="ltr">AFH Nexus</span>
+              <h2 id="settings-modal-title" className="text-base font-bold text-[#2A3890] dark:text-white">
+                إعدادات منصة <span dir="ltr">AFH AI</span>
               </h2>
-              <p className="text-xs text-slate-600">
-                تحكم في المظهر، النماذج المفعّلة، الصوت، معايير الفيديو، والخصوصية.
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                تحكم في المظهر، الهوية البصرية، النماذج المفعّلة، الصوت، الفيديو، والخصوصية.
               </p>
             </div>
           </div>
@@ -80,7 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق الإعدادات"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] dark:hover:text-white hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -89,7 +120,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
           <nav
             aria-label="أقسام الإعدادات"
-            className="sm:w-52 shrink-0 border-b sm:border-b-0 sm:border-e border-[#E2E8F0] bg-[#F6F8FA] p-2.5 flex sm:flex-col gap-1 overflow-x-auto"
+            className="sm:w-52 shrink-0 border-b sm:border-b-0 sm:border-e border-[#E2E8F0] dark:border-slate-700 bg-[#F6F8FA] dark:bg-[#0F1B2E] p-2.5 flex sm:flex-col gap-1 overflow-x-auto"
           >
             {TABS.map((t) => {
               const Icon = t.icon;
@@ -102,20 +133,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#2A3890] text-white'
-                      : 'text-[#2D3748] hover:bg-white hover:text-[#2A3890]'
+                      : 'text-[#2D3748] dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 hover:text-[#2A3890] dark:hover:text-white'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#FF6F61]' : 'text-[#2A3890]'}`} />
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#00BFB2]' : 'text-[#13879A]'}`} />
                   <span>{t.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-[#2D3748]">
+          <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-[#2D3748] dark:text-slate-200">
             {notice && (
-              <div className="p-3 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-emerald-800 font-semibold">
-                {notice}
+              <div className="p-3 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-emerald-800 dark:text-emerald-300 font-semibold flex items-center gap-2">
+                <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                <span>{notice}</span>
               </div>
             )}
 
@@ -123,13 +155,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">لغة الواجهة الأساسية</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">لغة الواجهة الأساسية</span>
                     <select
                       value={settings.language}
                       onChange={(e) =>
                         onUpdateSettings({ language: e.target.value === 'en' ? 'en' : 'ar' })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="ar">العربية (RTL)</option>
                       <option value="en">English / ثنائي الاتجاه</option>
@@ -137,13 +169,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">مساحة العمل الافتراضية عند الفتح</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">مساحة العمل الافتراضية</span>
                     <select
                       value={settings.defaultWorkspace}
                       onChange={(e) =>
                         onUpdateSettings({ defaultWorkspace: e.target.value as WorkspaceSection })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="chat">المحادثة الذكية</option>
                       <option value="images">إنشاء الصور</option>
@@ -152,7 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">كثافة العرض</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">كثافة العرض</span>
                     <select
                       value={settings.density}
                       onChange={(e) =>
@@ -160,7 +192,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           density: e.target.value === 'compact' ? 'compact' : 'comfortable',
                         })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="comfortable">مريح (Comfortable)</option>
                       <option value="compact">مكثف (Compact)</option>
@@ -171,9 +203,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'appearance' && (
-              <div className="space-y-4">
+              <div className="space-y-5" data-testid="settings-branding-tab">
+                {/* Live Identity Preview Card */}
+                <div
+                  data-testid="branding-live-preview"
+                  className="rounded-2xl border border-[#CBD5E1] dark:border-slate-700 overflow-hidden shadow-xs"
+                >
+                  <div
+                    style={{
+                      background: `linear-gradient(135deg, ${previewNavy} 0%, ${previewPrimary} 55%, ${previewTurquoise} 100%)`,
+                    }}
+                    className="p-4 text-white flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-16 h-11 rounded-xl bg-white p-0.5 border border-white/20 overflow-hidden flex items-center justify-center shrink-0">
+                        <img
+                          src={previewLogo}
+                          alt="معاينة شعار الهوية"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = FALLBACK_AFH_LOGO_PATH;
+                          }}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p dir="ltr" className="text-sm font-extrabold text-right">
+                          AFH AI
+                        </p>
+                        <p className="text-[11px] text-slate-100">
+                          معاينة فورية للهوية والألوان والخط المفعّل
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      style={{ backgroundColor: previewBlue }}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white shrink-0"
+                    >
+                      زر أساسي
+                    </span>
+                  </div>
+                </div>
+
+                {/* Brand Logo Upload */}
+                <div className="p-3.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 space-y-2.5">
+                  <span className="block font-bold text-[#2A3890] dark:text-sky-300">
+                    شعار الهوية (Logo)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      onChange={handleUploadBrandLogo}
+                      className="sr-only"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#2A3890] hover:bg-[#1746D1] text-white font-bold cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#00BFB2]" />
+                      <span>رفع شعار مخصص</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ brandLogoDataUrl: undefined });
+                        setNotice('تمت استعادة شعار AFH AI الرسمي.');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-slate-800 text-[#2D3748] dark:text-slate-200 font-semibold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#13879A]" />
+                      <span>الشعار الرسمي الافتراضي</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Theme Mode */}
                 <div className="space-y-1.5">
-                  <span className="block font-bold text-[#2A3890]">سمة الألوان (Theme)</span>
+                  <span className="block font-bold text-[#2A3890] dark:text-sky-300">
+                    وضع العرض (Theme)
+                  </span>
                   <div className="grid grid-cols-3 gap-2">
                     {[
                       { id: 'light', label: 'نهاري (Light)' },
@@ -190,8 +300,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }
                         className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
                           settings.theme === opt.id
-                            ? 'border-[#FF6F61] bg-[#2A3890]/10 text-[#2A3890]'
-                            : 'border-[#CBD5E1] hover:bg-[#F6F8FA]'
+                            ? 'border-[#13879A] bg-[#13879A]/12 text-[#2A3890] dark:text-[#00BFB2]'
+                            : 'border-[#CBD5E1] dark:border-slate-700 hover:bg-[#F6F8FA] dark:hover:bg-slate-800'
                         }`}
                       >
                         {opt.label}
@@ -200,76 +310,151 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                {/* Brand Presets */}
                 <div className="space-y-1.5">
-                  <span className="block font-bold text-[#2A3890]">اللون التفاعلي المميز</span>
-                  <div className="flex flex-wrap gap-2">
+                  <span className="block font-bold text-[#2A3890] dark:text-sky-300">
+                    لوحات ألوان الهوية الجاهزة
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {BRAND_COLOR_PRESETS.map((preset) => {
+                      const active =
+                        (settings.brandPrimaryColor || AFH_COLORS.royalBlue) === preset.primaryColor &&
+                        (settings.brandNavyColor || AFH_COLORS.navy) === preset.navyColor;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateSettings({
+                              brandPrimaryColor: preset.primaryColor,
+                              brandStrongBlue: preset.strongBlue,
+                              brandNavyColor: preset.navyColor,
+                              brandTurquoiseColor: preset.turquoiseColor,
+                              accentColor: preset.accentColor,
+                            });
+                            setNotice(`تم تطبيق لوحة الألوان: ${preset.label}`);
+                          }}
+                          className={`p-2.5 rounded-xl border text-start space-y-2 cursor-pointer transition-colors ${
+                            active
+                              ? 'border-[#13879A] bg-[#13879A]/10'
+                              : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#13879A]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-4 h-4 rounded" style={{ backgroundColor: preset.navyColor }} />
+                            <span className="w-4 h-4 rounded" style={{ backgroundColor: preset.primaryColor }} />
+                            <span className="w-4 h-4 rounded" style={{ backgroundColor: preset.strongBlue }} />
+                            <span className="w-4 h-4 rounded" style={{ backgroundColor: preset.turquoiseColor }} />
+                          </div>
+                          <p className="text-[11px] font-bold text-[#2A3890] dark:text-slate-100">
+                            {preset.label}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Color Pickers */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <label className="p-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 space-y-1">
+                    <span className="block text-[11px] font-bold">اللون الأساسي</span>
+                    <input
+                      type="color"
+                      value={previewPrimary}
+                      onChange={(e) => onUpdateSettings({ brandPrimaryColor: e.target.value })}
+                      className="w-full h-8 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="p-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 space-y-1">
+                    <span className="block text-[11px] font-bold">الأزرق القوي</span>
+                    <input
+                      type="color"
+                      value={previewBlue}
+                      onChange={(e) => onUpdateSettings({ brandStrongBlue: e.target.value })}
+                      className="w-full h-8 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="p-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 space-y-1">
+                    <span className="block text-[11px] font-bold">الشريط الكحلي</span>
+                    <input
+                      type="color"
+                      value={previewNavy}
+                      onChange={(e) => onUpdateSettings({ brandNavyColor: e.target.value })}
+                      className="w-full h-8 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="p-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 space-y-1">
+                    <span className="block text-[11px] font-bold">التركواز</span>
+                    <input
+                      type="color"
+                      value={previewTurquoise}
+                      onChange={(e) => onUpdateSettings({ brandTurquoiseColor: e.target.value })}
+                      className="w-full h-8 rounded cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                {/* Font Preference */}
+                <div className="space-y-1.5">
+                  <span className="block font-bold text-[#2A3890] dark:text-sky-300">
+                    خط الواجهة المفضل
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
                     {[
-                      { color: '#FF6F61', label: 'مرجاني حيوي' },
-                      { color: '#2A3890', label: 'نيلي ملكي' },
-                      { color: '#13879A', label: 'فيروزي تقني' },
-                      { color: '#10B981', label: 'زمردي' },
-                    ].map((item) => (
+                      { id: 'cairo', label: 'Cairo (عربي قياسي)' },
+                      { id: 'jakarta', label: 'Plus Jakarta Sans' },
+                      { id: 'mono', label: 'JetBrains Mono' },
+                    ].map((f) => (
                       <button
-                        key={item.color}
+                        key={f.id}
                         type="button"
                         onClick={() =>
                           onUpdateSettings({
-                            accentColor: item.color as AppSettings['accentColor'],
+                            fontPreference: f.id as AppSettings['fontPreference'],
                           })
                         }
-                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
-                          settings.accentColor === item.color
-                            ? 'border-[#2A3890] bg-[#EDF2F7]'
-                            : 'border-[#CBD5E1]'
+                        className={`py-2 px-2.5 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                          (settings.fontPreference || 'cairo') === f.id
+                            ? 'border-[#13879A] bg-[#13879A]/12 text-[#2A3890] dark:text-[#00BFB2]'
+                            : 'border-[#CBD5E1] dark:border-slate-700'
                         }`}
                       >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full"
-                          style={{ backgroundColor: item.color }}
-                        />
-                        <span>{item.label}</span>
+                        {f.label}
                       </button>
                     ))}
                   </div>
                 </div>
-
-                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1]">
-                  <span className="font-bold text-[#2A3890]">طي الشريط الجانبي افتراضياً</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.sidebarCollapsedDefault}
-                    onChange={(e) =>
-                      onUpdateSettings({ sidebarCollapsedDefault: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-[#2A3890]"
-                  />
-                </label>
               </div>
             )}
 
             {activeTab === 'ai' && (
               <div className="space-y-4">
                 <label className="block space-y-1">
-                  <span className="font-bold text-[#2A3890]">نموذج المحادثة الافتراضي</span>
+                  <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                    نموذج المحادثة الافتراضي
+                  </span>
                   <select
                     value={settings.defaultModel}
                     onChange={(e) => onUpdateSettings({ defaultModel: e.target.value })}
-                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                    className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                   >
                     {models
                       .filter((m) => m.capabilities.includes('chat'))
                       .map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.name} {m.configured ? '· مفعّل' : '· غير مهيأ'}
+                          {m.name} {m.configured ? '· جاهز' : '· غير مهيأ'}
                         </option>
                       ))}
                   </select>
                 </label>
 
-                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1]">
+                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1] dark:border-slate-700">
                   <div>
-                    <p className="font-bold text-[#2A3890]">البث الحي المباشر للإجابات (Streaming SSE)</p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="font-bold text-[#2A3890] dark:text-sky-300">
+                      البث الحي المباشر للإجابات (Streaming SSE)
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       عرض الكلمات فور توليدها مع زر إيقاف فوري أثناء التوليد
                     </p>
                   </div>
@@ -282,33 +467,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
 
                 <div className="space-y-2">
-                  <span className="block font-bold text-[#2A3890]">حالة النماذج المتصلة بالخادم</span>
+                  <span className="block font-bold text-[#2A3890] dark:text-sky-300">
+                    حالة النماذج المتصلة بالخادم
+                  </span>
                   <div className="space-y-1.5">
                     {models.map((m) => (
                       <div
                         key={m.id}
-                        className="p-2.5 rounded-xl border border-[#E2E8F0] bg-[#F6F8FA] flex items-center justify-between gap-2"
+                        className="p-2.5 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/60 flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p dir="ltr" className="font-bold text-[#2A3890] text-end truncate">
+                          <p dir="ltr" className="font-bold text-[#2A3890] dark:text-sky-300 text-end truncate">
                             {m.name}
                           </p>
-                          <p className="text-[11px] text-slate-600 truncate">{m.descriptionAr}</p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                            {m.descriptionAr}
+                          </p>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
                             m.configured
-                              ? m.tier === 'paid-tier-required'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-200 text-slate-700'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
                           }`}
                         >
-                          {m.configured
-                            ? m.tier === 'paid-tier-required'
-                              ? 'مفعّل (فئة مدفوعة)'
-                              : 'جاهز'
-                            : 'غير مهيأ'}
+                          {m.configured ? 'جاهز' : 'غير مهيأ'}
                         </span>
                       </div>
                     ))}
@@ -321,7 +504,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">مزوّد الصوت المفضل</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">مزوّد الصوت المفضل</span>
                     <select
                       value={settings.preferredVoiceProvider}
                       onChange={(e) =>
@@ -329,7 +512,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           preferredVoiceProvider: e.target.value as VoiceProvider,
                         })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="gemini">Gemini Speech TTS (مدمج)</option>
                       <option value="elevenlabs">ElevenLabs Multilingual v2</option>
@@ -337,13 +520,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">الصوت الافتراضي</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">الصوت الافتراضي</span>
                     <select
                       value={settings.preferredGeminiVoice}
                       onChange={(e) =>
                         onUpdateSettings({ preferredGeminiVoice: e.target.value as VoiceName })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="Charon">Charon — رجالي دافئ</option>
                       <option value="Fenrir">Fenrir — عميق ورصين</option>
@@ -356,8 +539,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <label className="block space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#2A3890]">سرعة قراءة الردود الصوتية</span>
-                    <span dir="ltr" className="font-mono-tabular font-bold text-[#FF6F61]">
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                      سرعة قراءة الردود الصوتية
+                    </span>
+                    <span dir="ltr" className="font-mono-tabular font-bold text-[#13879A]">
                       {settings.playbackSpeed.toFixed(2)}x
                     </span>
                   </div>
@@ -369,7 +554,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     dir="ltr"
                     value={settings.playbackSpeed}
                     onChange={(e) => onUpdateSettings({ playbackSpeed: Number(e.target.value) })}
-                    className="w-full accent-[#FF6F61]"
+                    className="w-full accent-[#13879A]"
                   />
                 </label>
               </div>
@@ -379,13 +564,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">نسبة الأبعاد الافتراضية</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                      نسبة الأبعاد الافتراضية
+                    </span>
                     <select
                       value={settings.defaultAspectRatio}
                       onChange={(e) =>
                         onUpdateSettings({ defaultAspectRatio: e.target.value as AspectRatio })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="9:16">9:16 عمودي</option>
                       <option value="16:9">16:9 عريض</option>
@@ -396,13 +583,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">معدل الإطارات الافتراضي (FPS)</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                      معدل الإطارات الافتراضي (FPS)
+                    </span>
                     <select
                       value={settings.defaultFps}
                       onChange={(e) =>
                         onUpdateSettings({ defaultFps: Number(e.target.value) === 60 ? 60 : 30 })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value={30}>30 إطار/ث</option>
                       <option value={60}>60 إطار/ث</option>
@@ -410,13 +599,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="font-bold text-[#2A3890]">أسلوب العرض الافتراضي</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                      أسلوب العرض الافتراضي
+                    </span>
                     <select
                       value={settings.defaultVideoStyle}
                       onChange={(e) =>
                         onUpdateSettings({ defaultVideoStyle: e.target.value as VideoStyle })
                       }
-                      className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
                     >
                       <option value="whiteboard">لوحة بيضاء (Whiteboard)</option>
                       <option value="blackboard">لوحة داكنة</option>
@@ -429,8 +620,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <label className="block space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#2A3890]">مستوى صوت الموسيقى الافتراضي</span>
-                      <span className="font-mono-tabular font-bold text-[#FF6F61]">
+                      <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                        مستوى صوت الموسيقى الافتراضي
+                      </span>
+                      <span className="font-mono-tabular font-bold text-[#13879A]">
                         {Math.round(settings.defaultMusicVolume * 100)}%
                       </span>
                     </div>
@@ -444,13 +637,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) =>
                         onUpdateSettings({ defaultMusicVolume: Number(e.target.value) })
                       }
-                      className="w-full accent-[#FF6F61]"
+                      className="w-full accent-[#13879A]"
                     />
                   </label>
                 </div>
 
-                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1]">
-                  <span className="font-bold text-[#2A3890]">إظهار العلامة المائية الرسمية AFH Nexus</span>
+                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1] dark:border-slate-700">
+                  <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                    إظهار العلامة المائية الرسمية AFH AI
+                  </span>
                   <input
                     type="checkbox"
                     checked={settings.showWatermark}
@@ -463,24 +658,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {activeTab === 'storage' && (
               <div className="space-y-4">
-                <div className="p-3.5 rounded-xl bg-[#F6F8FA] border border-[#CBD5E1] space-y-2">
+                <div className="p-3.5 rounded-xl bg-[#F6F8FA] dark:bg-slate-800/60 border border-[#CBD5E1] dark:border-slate-700 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#2A3890]">حالة المزامنة السحابية (PostgreSQL):</span>
+                    <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                      حالة المزامنة السحابية (PostgreSQL):
+                    </span>
                     <span
                       className={`font-bold ${
-                        isCloudSignedIn ? 'text-[#10B981]' : 'text-slate-600'
+                        isCloudSignedIn ? 'text-[#10B981]' : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
                       {isCloudSignedIn ? 'متصل ومسجل الدخول' : 'وضع محلي فقط (سجّل الدخول للمزامنة)'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
                     المحادثات المؤقتة لا يتم حفظها إطلاقاً في المتصفح أو قاعدة البيانات وتُمحى عند الإغلاق.
                   </p>
                 </div>
 
-                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1]">
-                  <span className="font-bold text-[#2A3890]">بدء المحادثات الجديدة كوضع مؤقت افتراضياً</span>
+                <label className="flex items-center justify-between p-3 rounded-xl border border-[#CBD5E1] dark:border-slate-700">
+                  <span className="font-bold text-[#2A3890] dark:text-sky-300">
+                    بدء المحادثات الجديدة كوضع مؤقت افتراضياً
+                  </span>
                   <input
                     type="checkbox"
                     checked={settings.temporaryChatDefault}
@@ -496,7 +695,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClearTemporaryChats();
                       setNotice('تم مسح جميع المحادثات المؤقتة بنجاح.');
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD5E1] hover:border-[#FF6F61] font-bold text-[#2A3890] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD5E1] dark:border-slate-700 hover:border-[#13879A] font-bold text-[#2A3890] dark:text-sky-300 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5 text-[#FF6F61]" />
                     <span>مسح المحادثات المؤقتة</span>
@@ -508,7 +707,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClearCachedAssets();
                       setNotice('تم تنظيف ذاكرة الصور والمعاينات المحلية.');
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 hover:bg-red-50 font-bold text-red-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 dark:border-red-900 hover:bg-red-50 dark:hover:bg-red-950/30 font-bold text-red-700 dark:text-red-400 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>تنظيف الذاكرة المؤقتة المحلية</span>

@@ -29,6 +29,25 @@ function loadImage(src?: string, fallbackSrc?: string): Promise<HTMLImageElement
   });
 }
 
+function loadVideo(src?: string): Promise<HTMLVideoElement | null> {
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const vid = document.createElement('video');
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.loop = true;
+    vid.preload = 'auto';
+    const done = (ok: boolean) => {
+      vid.onloadeddata = null;
+      vid.onerror = null;
+      resolve(ok ? vid : null);
+    };
+    vid.onloadeddata = () => done(true);
+    vid.onerror = () => done(false);
+    vid.src = src;
+  });
+}
+
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
@@ -70,10 +89,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
   const { entries, totalDurationSec } = computeTimeline(project.scenes);
   const hasVoiceAudio = project.scenes.some((s) => Boolean(s.audioBase64));
+  const hasImportedVideoAudio = project.scenes.some(
+    (s) => Boolean(s.customVideoDataUrl && s.preserveVideoAudio !== false)
+  );
   const trackId = project.musicTrackId || 'none';
   const hasBgMusic =
     trackId !== 'none' && (trackId !== 'custom' || Boolean(project.customMusicDataUrl));
-  const hasAnyAudio = hasVoiceAudio || hasBgMusic;
+  const hasAnyAudio = hasVoiceAudio || hasBgMusic || hasImportedVideoAudio;
   const activeTrackLabel =
     trackId === 'custom'
       ? project.customMusicName || 'موسيقى مخصصة'
@@ -116,12 +138,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
       const [loadedLogo, loadedPen] = await Promise.all([
-        loadImage(project.brand.logoDataUrl, '/assets/aistudio/unnamed_85d7f1a0.jpg'),
+        loadImage(
+          project.brand.logoDataUrl,
+          '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg'
+        ),
         loadImage(project.brand.customPenDataUrl),
       ]);
 
       const sceneImageMap = new Map<string, HTMLImageElement>();
       const sceneBeforeImageMap = new Map<string, HTMLImageElement>();
+      const sceneVideoMap = new Map<string, HTMLVideoElement>();
       await Promise.all(
         project.scenes.map(async (sc) => {
           if (sc.customImageDataUrl) {
@@ -131,6 +157,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           if (sc.beforeImageDataUrl) {
             const bImg = await loadImage(sc.beforeImageDataUrl);
             if (bImg) sceneBeforeImageMap.set(sc.id, bImg);
+          }
+          if (sc.customVideoDataUrl) {
+            const vid = await loadVideo(sc.customVideoDataUrl);
+            if (vid) sceneVideoMap.set(sc.id, vid);
           }
         })
       );
@@ -175,6 +205,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               // skip invalid clip
             }
           }
+          if (entry.scene.customVideoDataUrl && entry.scene.preserveVideoAudio !== false) {
+            try {
+              const resp = await fetch(entry.scene.customVideoDataUrl);
+              const arrBuf = await resp.arrayBuffer();
+              const vidAudioBuf = await audioCtx.decodeAudioData(arrBuf);
+              const vGain = audioCtx.createGain();
+              vGain.gain.value = Math.max(0, Math.min(1, entry.scene.videoAudioVolume ?? 1));
+              const vSrc = audioCtx.createBufferSource();
+              vSrc.buffer = vidAudioBuf;
+              vSrc.loop = true;
+              vSrc.connect(vGain);
+              vGain.connect(dest);
+              const sceneDur = Math.max(0.1, entry.endSec - entry.startSec);
+              vSrc.start(audioCtx.currentTime + entry.startSec);
+              vSrc.stop(audioCtx.currentTime + entry.startSec + sceneDur);
+            } catch {
+              // skip video clip if container has no decodable audio track
+            }
+          }
         }
         tracks.push(...dest.stream.getAudioTracks());
       }
@@ -216,6 +265,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       recorder.start(200);
       const startMs = performance.now();
 
+      let activeExportVideoId: string | null = null;
       await new Promise<void>((resolve) => {
         const step = () => {
           if (cancelRef.current) {
@@ -227,12 +277,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           const match = findActiveScene(entries, clamped);
           const sceneImg = match ? sceneImageMap.get(match.entry.scene.id) ?? null : null;
           const beforeImg = match ? sceneBeforeImageMap.get(match.entry.scene.id) ?? null : null;
+          const sceneVideo = match ? sceneVideoMap.get(match.entry.scene.id) ?? null : null;
+
+          if (match && sceneVideo && activeExportVideoId !== match.entry.scene.id) {
+            sceneVideoMap.forEach((v, id) => {
+              if (id !== match.entry.scene.id && !v.paused) v.pause();
+            });
+            sceneVideo.currentTime = 0;
+            sceneVideo.play().catch(() => {});
+            activeExportVideoId = match.entry.scene.id;
+          }
 
           renderWhiteboardFrame(ctx, project, clamped, {
             logoImg: loadedLogo,
             sceneImg,
             beforeImg,
             penImg: loadedPen,
+            sceneVideo,
           });
           setProgressPct(Math.min(99, Math.round((clamped / totalDurationSec) * 100)));
 
@@ -243,6 +304,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
+      });
+
+      sceneVideoMap.forEach((v) => {
+        v.pause();
+        v.removeAttribute('src');
       });
 
       if (recorder.state !== 'inactive') {
@@ -297,9 +363,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       aria-labelledby="export-modal-title"
       className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
     >
-      <div className="bg-white rounded-xl border border-[#CBD5E1] max-w-md w-full overflow-hidden shadow-xl">
-        <div className="px-5 py-4 border-b border-[#CBD5E1] flex items-center justify-between">
-          <h3 id="export-modal-title" className="text-base font-bold text-[#2A3890]">
+      <div className="bg-white dark:bg-[#162033] rounded-xl border border-[#CBD5E1] dark:border-slate-700 max-w-md w-full overflow-hidden shadow-xl">
+        <div className="px-5 py-4 border-b border-[#CBD5E1] dark:border-slate-700 flex items-center justify-between">
+          <h3 id="export-modal-title" className="text-base font-bold text-[#2A3890] dark:text-white">
             تصدير الفيديو (<span dir="ltr">{dims.width}×{dims.height}</span>)
           </h3>
           <button
@@ -309,14 +375,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClose();
             }}
             aria-label="إغلاق نافذة التصدير"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] hover:bg-[#F6F8FA] cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] dark:hover:text-white hover:bg-[#F6F8FA] dark:hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="p-3.5 rounded-lg bg-[#F6F8FA] border border-[#CBD5E1] text-xs text-[#2D3748] space-y-1.5">
+          <div className="p-3.5 rounded-lg bg-[#F6F8FA] dark:bg-slate-800/70 border border-[#CBD5E1] dark:border-slate-700 text-xs text-[#2D3748] dark:text-slate-200 space-y-1.5">
             <div className="flex justify-between">
               <span>المقاس الفعلي:</span>
               <span className="font-mono-tabular font-semibold text-[#2A3890]">
@@ -334,6 +400,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 {hasVoiceAudio ? 'مفعّل (سيتم دمجه بالفيديو)' : 'غير مضاف'}
               </span>
             </div>
+            {project.scenes.some((s) => Boolean(s.customVideoDataUrl)) && (
+              <div className="flex justify-between">
+                <span>صوت الفيديوهات المرفقة:</span>
+                <span className={`font-semibold ${hasImportedVideoAudio ? 'text-[#10B981]' : ''}`}>
+                  {hasImportedVideoAudio ? 'محفوظ ومدمج تلقائياً' : 'مكتوم حسب الإعداد'}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>الموسيقى الخلفية:</span>
               <span className="font-semibold truncate max-w-[200px]">
@@ -418,7 +492,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="space-y-2">
               <a
                 href={downloadUrl}
-                download={`${project.brand.bottomTitle.replace(/\s+/g, '_') || 'afh_nexus'}_${dims.width}x${dims.height}.${downloadExt}`}
+                download={`${project.brand.bottomTitle.replace(/\s+/g, '_') || 'afh_ai'}_${dims.width}x${dims.height}.${downloadExt}`}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#2A3890] hover:bg-[#1F2B73] text-white text-xs font-semibold transition-colors"
               >
                 <Download className="w-4 h-4 text-[#10B981]" />

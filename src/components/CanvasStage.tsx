@@ -56,6 +56,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const sceneImgRef = useRef<HTMLImageElement | null>(null);
   const beforeImgRef = useRef<HTMLImageElement | null>(null);
   const penImgRef = useRef<HTMLImageElement | null>(null);
+  const sceneVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -89,6 +90,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       sceneImg: sceneImgRef.current,
       beforeImg: beforeImgRef.current,
       penImg: penImgRef.current,
+      sceneVideo: sceneVideoRef.current,
     });
   };
 
@@ -105,8 +107,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       redrawNow();
     };
     img.onerror = () => {
-      if (!img.src.endsWith('unnamed_85d7f1a0.jpg')) {
-        img.src = '/assets/aistudio/unnamed_85d7f1a0.jpg';
+      if (!img.src.endsWith('WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg')) {
+        img.src = '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg';
       }
     };
     img.src = project.brand.logoDataUrl;
@@ -158,6 +160,94 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       redrawNow();
     };
   }, [activeRenderScene?.beforeImageDataUrl]);
+
+  // Load & sync active scene imported video clip + preserve original audio
+  useEffect(() => {
+    const videoUrl = activeRenderScene?.customVideoDataUrl;
+    if (!videoUrl) {
+      if (sceneVideoRef.current) {
+        sceneVideoRef.current.pause();
+        sceneVideoRef.current.removeAttribute('src');
+        sceneVideoRef.current = null;
+      }
+      redrawNow();
+      return;
+    }
+
+    const vid = document.createElement('video');
+    vid.src = videoUrl;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    vid.loop = true;
+    sceneVideoRef.current = vid;
+
+    const handleLoaded = () => {
+      const localSec = currentMatch?.localTimeSec ?? 0;
+      if (vid.duration && Number.isFinite(vid.duration) && vid.duration > 0) {
+        vid.currentTime = localSec % vid.duration;
+      }
+      redrawNow();
+    };
+
+    vid.addEventListener('loadeddata', handleLoaded);
+    vid.addEventListener('seeked', redrawNow);
+
+    return () => {
+      vid.removeEventListener('loadeddata', handleLoaded);
+      vid.removeEventListener('seeked', redrawNow);
+      vid.pause();
+      vid.removeAttribute('src');
+    };
+  }, [activeRenderScene?.customVideoDataUrl]);
+
+  // Sync video element playback & original audio state with transport
+  useEffect(() => {
+    const vid = sceneVideoRef.current;
+    if (!vid || !activeRenderScene?.customVideoDataUrl) return;
+    const localSec = currentMatch?.localTimeSec ?? 0;
+
+    vid.muted = isMuted || activeRenderScene.preserveVideoAudio === false;
+    vid.volume = Math.max(0, Math.min(1, activeRenderScene.videoAudioVolume ?? 1));
+
+    if (isPlaying) {
+      const targetTime =
+        vid.duration && Number.isFinite(vid.duration) && vid.duration > 0
+          ? localSec % vid.duration
+          : localSec;
+      if (Math.abs(vid.currentTime - targetTime) > 0.35) {
+        try {
+          vid.currentTime = targetTime;
+        } catch {
+          // ignore seek error before metadata
+        }
+      }
+      if (vid.paused) {
+        vid.play().catch(() => {});
+      }
+    } else {
+      if (!vid.paused) vid.pause();
+      if (vid.readyState >= 1) {
+        const targetTime =
+          vid.duration && Number.isFinite(vid.duration) && vid.duration > 0
+            ? localSec % vid.duration
+            : localSec;
+        if (Math.abs(vid.currentTime - targetTime) > 0.08) {
+          try {
+            vid.currentTime = targetTime;
+          } catch {
+            // ignore seek error
+          }
+        }
+      }
+    }
+  }, [
+    isPlaying,
+    isMuted,
+    currentTimeSec,
+    activeRenderScene?.customVideoDataUrl,
+    activeRenderScene?.preserveVideoAudio,
+    activeRenderScene?.videoAudioVolume,
+  ]);
 
   // Render frame whenever project or currentTimeSec updates
   useEffect(() => {
@@ -365,12 +455,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       <section
         aria-label="منصة معاينة الفيديو"
         data-testid="mobile-preview-stage"
-        className="shrink-0 bg-[#E2E4F0] border-b border-[#CBD5E1] px-3 py-2 space-y-2"
+        className="shrink-0 bg-[#E2E4F0] dark:bg-[#0B1120] border-b border-[#CBD5E1] dark:border-slate-800 px-3 py-2 space-y-2"
       >
         <div className="flex items-center justify-center w-full overflow-hidden">
           <div
             style={{ aspectRatio: `${dims.width} / ${dims.height}` }}
-            className={`bg-white rounded-xl border border-[#CBD5E1] shadow-xs overflow-hidden max-w-full ${
+            className={`bg-white rounded-xl border border-[#CBD5E1] dark:border-slate-700 shadow-xs overflow-hidden max-w-full ${
               isPortraitOrTall ? 'h-[188px] w-auto' : 'w-full max-w-[330px] max-h-[168px]'
             }`}
           >
@@ -390,7 +480,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         </div>
 
         {/* Essential Mobile Transport Bar */}
-        <div className="bg-white border border-[#CBD5E1] rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+        <div className="bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 rounded-xl px-2.5 py-1.5 flex items-center gap-2">
           <button
             type="button"
             disabled={entries.length === 0}
@@ -445,7 +535,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     <section
       aria-label="منصة معاينة الفيديو"
       data-testid={layoutMode === 'tablet' ? 'tablet-preview-stage' : 'desktop-preview-stage'}
-      className={`flex-1 flex flex-col min-w-0 bg-[#E2E4F0] overflow-y-auto ${
+      className={`flex-1 flex flex-col min-w-0 bg-[#E2E4F0] dark:bg-[#0B1120] overflow-y-auto ${
         layoutMode === 'tablet' ? 'p-4' : 'p-4 lg:p-6'
       }`}
     >
@@ -453,7 +543,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       <div className="flex-1 flex items-center justify-center min-h-[240px] w-full overflow-hidden">
         <div
           style={{ aspectRatio: `${dims.width} / ${dims.height}` }}
-          className={`bg-white rounded-xl border border-[#CBD5E1] shadow-sm overflow-hidden max-w-full ${
+          className={`bg-white rounded-xl border border-[#CBD5E1] dark:border-slate-700 shadow-sm overflow-hidden max-w-full ${
             isPortraitOrTall
               ? layoutMode === 'tablet'
                 ? 'h-[calc(100vh-275px)] max-h-[560px] w-auto'
@@ -479,7 +569,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       </div>
 
       {/* Transport & Timeline Controls */}
-      <div className="mt-4 w-full max-w-[920px] mx-auto bg-white border border-[#CBD5E1] rounded-xl p-3.5 space-y-3">
+      <div className="mt-4 w-full max-w-[920px] mx-auto bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 rounded-xl p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5">
             <button

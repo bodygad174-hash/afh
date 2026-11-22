@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceName, VoiceProvider } from '../types/studio';
+import {
+  blobToBase64,
+  computeRmsLevel,
+  formatMicrophoneError,
+  normalizeAudioMimeType,
+  pickSupportedAudioRecorderMime,
+} from '../utils/audioUtils';
+import { safeParseJsonResponse } from '../utils/httpUtils';
 
 export type LiveVoiceState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -37,19 +45,6 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = typeof reader.result === 'string' ? reader.result : '';
-      const idx = res.indexOf(',');
-      resolve(idx >= 0 ? res.slice(idx + 1) : res);
-    };
-    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 interface UseVoiceAssistantOptions {
   voiceProvider: VoiceProvider;
   defaultVoice: VoiceName;
@@ -66,6 +61,8 @@ export function useVoiceAssistant({
   onLiveVoiceTurn,
 }: UseVoiceAssistantOptions) {
   const [isDictating, setIsDictating] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [liveState, setLiveState] = useState<LiveVoiceState>('idle');
   const [isLiveMuted, setIsLiveMuted] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
@@ -75,35 +72,78 @@ export function useVoiceAssistant({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const vadTimerRef = useRef<number | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const liveActiveRef = useRef(false);
   const isMutedRef = useRef(false);
   isMutedRef.current = isLiveMuted;
 
+  const stopAudioMonitor = useCallback(() => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (audioContextRef.current) {
+      try {
+        void audioContextRef.current.close();
+      } catch {
+        // ignore
+      }
+      audioContextRef.current = null;
+    }
+    setMicLevel(0);
+  }, []);
+
   const stopMediaCapture = useCallback(() => {
+    stopAudioMonitor();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
         recognitionRef.current.stop();
       } catch {
         // ignore
       }
       recognitionRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+    if (mediaRecorderRef.current) {
       try {
-        mediaRecorderRef.current.stop();
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
       } catch {
         // ignore
       }
+      mediaRecorderRef.current = null;
     }
-    mediaRecorderRef.current = null;
     if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
       mediaStreamRef.current = null;
     }
-  }, []);
+  }, [stopAudioMonitor]);
+
+  const releaseTracksAndMonitor = useCallback(() => {
+    stopAudioMonitor();
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  }, [stopAudioMonitor]);
 
   const stopAudioPlayback = useCallback(() => {
     if (activeAudioRef.current) {
@@ -126,6 +166,41 @@ export function useVoiceAssistant({
     };
   }, [stopMediaCapture, stopAudioPlayback]);
 
+  const startAudioMonitor = useCallback(
+    (
+      stream: MediaStream,
+      onSample?: (rms: number) => void
+    ) => {
+      stopAudioMonitor();
+      const AudioCtx =
+        typeof window !== 'undefined'
+          ? window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          : undefined;
+      if (!AudioCtx) return;
+
+      try {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        audioContextRef.current = ctx;
+
+        const buffer = new Uint8Array(analyser.fftSize);
+        vadTimerRef.current = window.setInterval(() => {
+          analyser.getByteTimeDomainData(buffer);
+          const rms = computeRmsLevel(buffer);
+          setMicLevel(Math.min(1, rms * 6));
+          onSample?.(rms);
+        }, 120);
+      } catch {
+        // AudioContext monitoring is optional enhancement
+      }
+    },
+    [stopAudioMonitor]
+  );
+
   const speakText = useCallback(
     async (text: string, messageId?: string): Promise<void> => {
       const trimmed = text.trim();
@@ -139,30 +214,45 @@ export function useVoiceAssistant({
 
       if (messageId) setSpeakingMessageId(messageId);
 
-      const endpoint = voiceProvider === 'elevenlabs' ? '/api/elevenlabs/tts' : '/api/tts';
-      const body =
-        voiceProvider === 'elevenlabs'
-          ? { text: cleanForSpeech, voiceId: elevenLabsVoiceId }
-          : { text: cleanForSpeech, voiceName: defaultVoice };
+      const callTts = async (provider: VoiceProvider) => {
+        const endpoint = provider === 'elevenlabs' ? '/api/elevenlabs/tts' : '/api/tts';
+        const body =
+          provider === 'elevenlabs'
+            ? { text: cleanForSpeech, voiceId: elevenLabsVoiceId }
+            : { text: cleanForSpeech, voiceName: defaultVoice };
 
-      try {
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
-        const data = (await res.json()) as {
+        const data = await safeParseJsonResponse<{
           audioBase64?: string;
           mimeType?: string;
           error?: string;
-        };
+        }>(res);
         if (!res.ok || !data.audioBase64) {
           throw new Error(data.error || 'تعذر توليد الصوت.');
         }
+        return {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || (provider === 'elevenlabs' ? 'audio/mpeg' : 'audio/wav'),
+        };
+      };
 
-        const audio = new Audio(
-          `data:${data.mimeType || (voiceProvider === 'elevenlabs' ? 'audio/mpeg' : 'audio/wav')};base64,${data.audioBase64}`
-        );
+      try {
+        let payload: { audioBase64: string; mimeType: string };
+        try {
+          payload = await callTts(voiceProvider);
+        } catch (err) {
+          if (voiceProvider === 'elevenlabs') {
+            payload = await callTts('gemini');
+          } else {
+            throw err;
+          }
+        }
+
+        const audio = new Audio(`data:${payload.mimeType};base64,${payload.audioBase64}`);
         activeAudioRef.current = audio;
 
         await new Promise<void>((resolve) => {
@@ -184,114 +274,150 @@ export function useVoiceAssistant({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         audioBase64,
-        mimeType: blob.type || 'audio/webm',
+        mimeType: normalizeAudioMimeType(blob.type),
       }),
     });
-    const data = (await res.json()) as { text?: string; error?: string };
+    const data = await safeParseJsonResponse<{ text?: string; error?: string }>(res);
     if (!res.ok) {
       throw new Error(data.error || 'تعذر تحويل الصوت إلى نص.');
     }
     return (data.text || '').trim();
   }, []);
 
-  const toggleDictation = useCallback(async () => {
-    setVoiceError(null);
-    if (isDictating) {
-      setIsDictating(false);
-      if (recognitionRef.current) {
-        stopMediaCapture();
-      } else if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
-      return;
+  const openMicStream = useCallback(async (): Promise<MediaStream> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error('المتصفح الحالي لا يدعم الوصول إلى الميكروفون (getUserMedia).');
     }
-
-    const RecognitionCtor = getSpeechRecognitionCtor();
-    if (RecognitionCtor) {
-      try {
-        const rec = new RecognitionCtor();
-        rec.lang = 'ar-EG';
-        rec.continuous = false;
-        rec.interimResults = true;
-        let finalBuffer = '';
-
-        rec.onresult = (ev) => {
-          let interim = '';
-          for (let i = 0; i < ev.results.length; i++) {
-            const item = ev.results[i];
-            if (item.isFinal) {
-              finalBuffer += `${item[0].transcript} `;
-            } else {
-              interim += item[0].transcript;
-            }
-          }
-          if (finalBuffer.trim()) {
-            onDictationResult(finalBuffer.trim());
-            finalBuffer = '';
-          } else if (interim.trim()) {
-            setLiveTranscript(interim.trim());
-          }
-        };
-        rec.onerror = () => {
-          setIsDictating(false);
-          setVoiceError('تعذر الوصول للميكروفون أو تم إلغاء الإذن.');
-          stopMediaCapture();
-        };
-        rec.onend = () => {
-          setIsDictating(false);
-          setLiveTranscript('');
-          recognitionRef.current = null;
-        };
-        recognitionRef.current = rec;
-        setIsDictating(true);
-        rec.start();
-        return;
-      } catch {
-        // fall back to MediaRecorder + /api/transcribe below
-      }
-    }
-
-    // Fallback: record audio clip and transcribe with /api/transcribe
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setVoiceError('المتصفح لا يدعم تسجيل الصوت من الميكروفون.');
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        stopMediaCapture();
-        setIsDictating(false);
-        if (blob.size > 0) {
-          try {
-            const text = await transcribeAudioBlob(blob);
-            if (text) onDictationResult(text);
-          } catch (err) {
-            setVoiceError(err instanceof Error ? err.message : 'فشل تحويل الصوت إلى نص.');
-          }
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      setIsDictating(true);
-      recorder.start();
-    } catch {
-      setIsDictating(false);
-      setVoiceError('يرجى السماح بالوصول إلى الميكروفون لاستخدام الإملاء الصوتي.');
-    }
-  }, [isDictating, onDictationResult, stopMediaCapture, transcribeAudioBlob]);
+    return navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+  }, []);
 
   const startLiveListeningCycle = useCallback(async () => {
     if (!liveActiveRef.current) return;
     setVoiceError(null);
     setLiveState('listening');
-    setLiveTranscript('');
+    setLiveTranscript('أستمع إليك الآن... تحدّث بحرية');
 
+    // Primary cross-browser & iframe-safe capture via MediaRecorder + VAD + Gemini Transcribe
+    if (
+      typeof MediaRecorder !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function'
+    ) {
+      try {
+        const stream = await openMicStream();
+        if (!liveActiveRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        mediaStreamRef.current = stream;
+        const mime = pickSupportedAudioRecorderMime();
+        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        recordedChunksRef.current = [];
+
+        const cycleStartedAt = Date.now();
+        let speechDetected = false;
+        let lastSpeechAt = cycleStartedAt;
+        let stopped = false;
+
+        const stopRecorderSafely = () => {
+          if (stopped) return;
+          stopped = true;
+          stopAudioMonitor();
+          try {
+            if (recorder.state !== 'inactive') {
+              recorder.stop();
+            }
+          } catch {
+            // ignore
+          }
+        };
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) {
+            recordedChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          const rawMime = recorder.mimeType || mime || 'audio/webm';
+          const blob = new Blob(recordedChunksRef.current, { type: rawMime });
+          releaseTracksAndMonitor();
+
+          if (!liveActiveRef.current) {
+            setLiveState('idle');
+            setLiveTranscript('');
+            return;
+          }
+
+          if (blob.size < 400) {
+            startLiveListeningCycle();
+            return;
+          }
+
+          setLiveState('thinking');
+          setLiveTranscript('جاري فهم كلامك...');
+          try {
+            const text = await transcribeAudioBlob(blob);
+            if (!liveActiveRef.current) {
+              setLiveState('idle');
+              return;
+            }
+            if (!text) {
+              startLiveListeningCycle();
+              return;
+            }
+            setLiveTranscript(text);
+            const replyText = await onLiveVoiceTurn(text);
+            if (!liveActiveRef.current) {
+              setLiveState('idle');
+              return;
+            }
+            if (replyText && !isMutedRef.current) {
+              setLiveState('speaking');
+              await speakText(replyText);
+            }
+          } catch (err) {
+            setVoiceError(err instanceof Error ? err.message : 'تعذر معالجة الصوت المباشر.');
+          } finally {
+            if (liveActiveRef.current) {
+              startLiveListeningCycle();
+            } else {
+              setLiveState('idle');
+            }
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        recorder.start(250);
+
+        startAudioMonitor(stream, (rms) => {
+          const now = Date.now();
+          if (rms > 0.016) {
+            speechDetected = true;
+            lastSpeechAt = now;
+            setLiveTranscript('أسمعك الآن... توقف لحظة للإرسال التلقائي أو اضغط إرسال الصوت');
+          } else if (speechDetected && now - lastSpeechAt >= 1450) {
+            stopRecorderSafely();
+          } else if (now - cycleStartedAt >= 20000) {
+            stopRecorderSafely();
+          }
+        });
+        return;
+      } catch (err) {
+        liveActiveRef.current = false;
+        setLiveState('idle');
+        setLiveTranscript('');
+        setVoiceError(formatMicrophoneError(err));
+        return;
+      }
+    }
+
+    // Legacy fallback if MediaRecorder is unavailable
     const RecognitionCtor = getSpeechRecognitionCtor();
     if (RecognitionCtor) {
       try {
@@ -310,11 +436,11 @@ export function useVoiceAssistant({
           }
           setLiveTranscript((captured + interim).trim());
         };
-        rec.onerror = () => {
+        rec.onerror = (ev) => {
           if (liveActiveRef.current) {
             liveActiveRef.current = false;
             setLiveState('idle');
-            setVoiceError('تعذر متابعة الاستماع من الميكروفون.');
+            setVoiceError(formatMicrophoneError(ev.error || 'not-allowed'));
           }
         };
         rec.onend = async () => {
@@ -347,77 +473,26 @@ export function useVoiceAssistant({
         recognitionRef.current = rec;
         rec.start();
         return;
-      } catch {
-        // fallback below
-      }
-    }
-
-    // Fallback recording cycle (user clicks "إرسال الصوت" / interrupt)
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
+      } catch (err) {
         liveActiveRef.current = false;
         setLiveState('idle');
-        setVoiceError('المتصفح لا يدعم التحدث الصوتي المباشر.');
+        setVoiceError(formatMicrophoneError(err));
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        stopMediaCapture();
-        if (!liveActiveRef.current) {
-          setLiveState('idle');
-          return;
-        }
-        if (blob.size === 0) {
-          setLiveState('idle');
-          return;
-        }
-        setLiveState('thinking');
-        try {
-          const text = await transcribeAudioBlob(blob);
-          if (!text || !liveActiveRef.current) {
-            if (liveActiveRef.current) startLiveListeningCycle();
-            return;
-          }
-          setLiveTranscript(text);
-          const replyText = await onLiveVoiceTurn(text);
-          if (!liveActiveRef.current) return;
-          if (replyText && !isMutedRef.current) {
-            setLiveState('speaking');
-            await speakText(replyText);
-          }
-        } catch (err) {
-          setVoiceError(err instanceof Error ? err.message : 'تعذر معالجة الصوت المباشر.');
-        } finally {
-          if (liveActiveRef.current) {
-            startLiveListeningCycle();
-          } else {
-            setLiveState('idle');
-          }
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-    } catch {
-      liveActiveRef.current = false;
-      setLiveState('idle');
-      setVoiceError('يرجى السماح بالوصول إلى الميكروفون لتفعيل المحادثة الصوتية المباشرة.');
     }
-  }, [onLiveVoiceTurn, speakText, stopMediaCapture, transcribeAudioBlob]);
 
-  const startLiveVoice = useCallback(() => {
-    stopMediaCapture();
-    stopAudioPlayback();
-    setIsDictating(false);
-    liveActiveRef.current = true;
-    startLiveListeningCycle();
-  }, [startLiveListeningCycle, stopAudioPlayback, stopMediaCapture]);
+    liveActiveRef.current = false;
+    setLiveState('idle');
+    setVoiceError('المتصفح الحالي لا يدعم المحادثة الصوتية المباشرة.');
+  }, [
+    onLiveVoiceTurn,
+    openMicStream,
+    releaseTracksAndMonitor,
+    speakText,
+    startAudioMonitor,
+    stopAudioMonitor,
+    transcribeAudioBlob,
+  ]);
 
   const stopLiveVoice = useCallback(() => {
     liveActiveRef.current = false;
@@ -427,14 +502,160 @@ export function useVoiceAssistant({
     setLiveTranscript('');
   }, [stopAudioPlayback, stopMediaCapture]);
 
+  const toggleDictation = useCallback(async () => {
+    setVoiceError(null);
+    if (isTranscribing) return;
+
+    if (liveActiveRef.current) {
+      stopLiveVoice();
+    }
+
+    if (isDictating) {
+      setIsDictating(false);
+      setLiveTranscript('');
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          releaseTracksAndMonitor();
+        }
+      } else {
+        stopMediaCapture();
+      }
+      return;
+    }
+
+    if (
+      typeof MediaRecorder !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function'
+    ) {
+      try {
+        const stream = await openMicStream();
+        mediaStreamRef.current = stream;
+        const mime = pickSupportedAudioRecorderMime();
+        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        recordedChunksRef.current = [];
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+        };
+
+        recorder.onstop = async () => {
+          const rawMime = recorder.mimeType || mime || 'audio/webm';
+          const blob = new Blob(recordedChunksRef.current, { type: rawMime });
+          releaseTracksAndMonitor();
+          setIsDictating(false);
+          setLiveTranscript('');
+
+          if (blob.size < 300) {
+            setVoiceError('لم يتم تسجيل صوت كافٍ. اضغط المايك وتحدّث ثم أوقف التسجيل.');
+            return;
+          }
+
+          setIsTranscribing(true);
+          try {
+            const text = await transcribeAudioBlob(blob);
+            if (text) {
+              onDictationResult(text);
+            } else {
+              setVoiceError('لم يُلتقط كلام واضح في التسجيل. حاول التحدث بصوت أوضح.');
+            }
+          } catch (err) {
+            setVoiceError(err instanceof Error ? err.message : 'فشل تحويل الصوت إلى نص.');
+          } finally {
+            setIsTranscribing(false);
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        setIsDictating(true);
+        setLiveTranscript('جاري التسجيل... اضغط إيقاف المايك للتحويل إلى نص');
+        recorder.start(250);
+        startAudioMonitor(stream);
+        return;
+      } catch (err) {
+        setIsDictating(false);
+        setLiveTranscript('');
+        releaseTracksAndMonitor();
+        setVoiceError(formatMicrophoneError(err));
+        return;
+      }
+    }
+
+    const RecognitionCtor = getSpeechRecognitionCtor();
+    if (RecognitionCtor) {
+      try {
+        const rec = new RecognitionCtor();
+        rec.lang = 'ar-EG';
+        rec.continuous = false;
+        rec.interimResults = true;
+        let finalBuffer = '';
+
+        rec.onresult = (ev) => {
+          let interim = '';
+          for (let i = 0; i < ev.results.length; i++) {
+            const item = ev.results[i];
+            if (item.isFinal) finalBuffer += `${item[0].transcript} `;
+            else interim += item[0].transcript;
+          }
+          if (finalBuffer.trim()) {
+            onDictationResult(finalBuffer.trim());
+            finalBuffer = '';
+          } else if (interim.trim()) {
+            setLiveTranscript(interim.trim());
+          }
+        };
+        rec.onerror = (ev) => {
+          setIsDictating(false);
+          setVoiceError(formatMicrophoneError(ev.error || 'not-allowed'));
+          stopMediaCapture();
+        };
+        rec.onend = () => {
+          setIsDictating(false);
+          setLiveTranscript('');
+          recognitionRef.current = null;
+        };
+        recognitionRef.current = rec;
+        setIsDictating(true);
+        rec.start();
+        return;
+      } catch (err) {
+        setIsDictating(false);
+        setVoiceError(formatMicrophoneError(err));
+        return;
+      }
+    }
+
+    setVoiceError('المتصفح الحالي لا يدعم تسجيل الصوت من الميكروفون.');
+  }, [
+    isDictating,
+    isTranscribing,
+    onDictationResult,
+    openMicStream,
+    releaseTracksAndMonitor,
+    startAudioMonitor,
+    stopLiveVoice,
+    stopMediaCapture,
+    transcribeAudioBlob,
+  ]);
+
+  const startLiveVoice = useCallback(() => {
+    stopMediaCapture();
+    stopAudioPlayback();
+    setIsDictating(false);
+    liveActiveRef.current = true;
+    void startLiveListeningCycle();
+  }, [startLiveListeningCycle, stopAudioPlayback, stopMediaCapture]);
+
   const interruptAndReplyNow = useCallback(() => {
     if (!liveActiveRef.current) return;
     if (liveState === 'speaking') {
       stopAudioPlayback();
-      startLiveListeningCycle();
+      void startLiveListeningCycle();
       return;
     }
     if (liveState === 'listening') {
+      stopAudioMonitor();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -442,13 +663,19 @@ export function useVoiceAssistant({
           // ignore
         }
       } else if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
       }
     }
-  }, [liveState, startLiveListeningCycle, stopAudioPlayback]);
+  }, [liveState, startLiveListeningCycle, stopAudioMonitor, stopAudioPlayback]);
 
   return {
     isDictating,
+    isTranscribing,
+    micLevel,
     liveState,
     isLiveMuted,
     liveTranscript,

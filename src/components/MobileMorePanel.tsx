@@ -1,15 +1,13 @@
 import React from 'react';
 import {
-  Cloud,
-  FileText,
+  Clapperboard,
+  Download,
   Film,
   HelpCircle,
-  Image as ImageIcon,
   LayoutGrid,
   LayoutList,
   RotateCcw,
   Settings,
-  Smartphone,
 } from 'lucide-react';
 import { getCanvasDimensions } from '../engine/timeline';
 import type { AspectRatio } from '../types/studio';
@@ -20,15 +18,13 @@ interface MobileMorePanelProps {
   aspectRatio: AspectRatio;
   customWidth?: number;
   customHeight?: number;
-  onOpenImagesWorkspace: () => void;
+  onOpenProductionView: () => void;
   onOpenTemplates: () => void;
   onOpenStoryboard: () => void;
-  onOpenCloudProjects: () => void;
+  onOpenExport: () => void;
   onOpenReference: () => void;
-  onOpenPromptExport: () => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
-  onOpenInstallApp: () => void;
   onResetProject: () => void;
 }
 
@@ -38,15 +34,13 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
   aspectRatio,
   customWidth,
   customHeight,
-  onOpenImagesWorkspace,
+  onOpenProductionView,
   onOpenTemplates,
   onOpenStoryboard,
-  onOpenCloudProjects,
+  onOpenExport,
   onOpenReference,
-  onOpenPromptExport,
   onOpenSettings,
   onOpenHelp,
-  onOpenInstallApp,
   onResetProject,
 }) => {
   const dims = getCanvasDimensions(aspectRatio, customWidth, customHeight);
@@ -55,16 +49,10 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
 
   const actions = [
     {
-      label: 'إنشاء الصور بالذكاء الاصطناعي',
-      hint: 'توليد صور احترافية وتحويلها لمشاهد',
-      icon: ImageIcon,
-      onClick: onOpenImagesWorkspace,
-    },
-    {
-      label: 'القوالب الجاهزة',
-      hint: 'تصفح قوالب الفيديو المعدة مسبقاً',
-      icon: LayoutGrid,
-      onClick: onOpenTemplates,
+      label: `الفيديو والمشاهد (${sceneCount})`,
+      hint: 'تحرير اللوحات والرسومات والصوت والمعاينة',
+      icon: Clapperboard,
+      onClick: onOpenProductionView,
     },
     {
       label: 'مخطط المشاهد والتوقيت',
@@ -73,51 +61,46 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
       onClick: onOpenStoryboard,
     },
     {
-      label: 'مشاريعي السحابية',
-      hint: 'حفظ ومزامنة المشاريع عبر السحابة',
-      icon: Cloud,
-      onClick: onOpenCloudProjects,
+      label: 'القوالب الجاهزة',
+      hint: 'تصفح قوالب الفيديو المعدة مسبقاً',
+      icon: LayoutGrid,
+      onClick: onOpenTemplates,
     },
     {
-      label: 'الإعدادات والتخصيص',
-      hint: 'المظهر، النماذج، الصوت، والتخزين',
+      label: 'تصدير الفيديو',
+      hint: 'حفظ ومشاركة الفيديو النهائي بدقة عالية',
+      icon: Download,
+      onClick: onOpenExport,
+    },
+    {
+      label: 'الإعدادات والهوية',
+      hint: 'الألوان، الشعار، المظهر، النماذج، والصوت',
       icon: Settings,
       onClick: onOpenSettings,
     },
     {
       label: 'المساعدة والدعم',
-      hint: 'دليل سريع لاستخدام أدوات AFH Nexus',
+      hint: 'دليل سريع لاستخدام أدوات AFH AI',
       icon: HelpCircle,
       onClick: onOpenHelp,
     },
     {
-      label: 'مقارنة بالفيديو المرجعي',
+      label: 'النموذج المرجعي للحركة',
       hint: 'مواصفات الإخراج القياسية',
       icon: Film,
       onClick: onOpenReference,
-    },
-    {
-      label: 'تصدير برومبت المشروع',
-      hint: 'نسخ أو تحميل برومبت المواصفات لكل الأجهزة',
-      icon: FileText,
-      onClick: onOpenPromptExport,
-    },
-    {
-      label: 'تثبيت كتطبيق / APK',
-      hint: 'تثبيت على الهاتف أو تحويله إلى APK',
-      icon: Smartphone,
-      onClick: onOpenInstallApp,
     },
   ];
 
   return (
     <section
+      data-testid="mobile-more-panel"
       aria-label="أدوات إضافية للمشروع"
-      className="bg-white rounded-xl border border-[#CBD5E1] divide-y divide-[#E2E8F0] overflow-hidden"
+      className="bg-white dark:bg-[#162033] rounded-xl border border-[#CBD5E1] dark:border-slate-700 divide-y divide-[#E2E8F0] dark:divide-slate-700 overflow-hidden"
     >
-      <div className="px-4 py-3 bg-[#F6F8FA] flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-[#2A3890]">ملخص المشروع الحالي</span>
-        <span className="text-[11px] font-mono-tabular text-[#2D3748] inline-flex items-center gap-1.5">
+      <div className="px-4 py-3 bg-[#F6F8FA] dark:bg-slate-800/70 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[#2A3890] dark:text-white">ملخص المشروع الحالي</span>
+        <span className="text-[11px] font-mono-tabular text-[#2D3748] dark:text-slate-300 inline-flex items-center gap-1.5">
           <span>
             {sceneCount} {sceneWord}
           </span>
@@ -128,7 +111,7 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
         </span>
       </div>
 
-      <div className="divide-y divide-[#E2E8F0]">
+      <div className="divide-y divide-[#E2E8F0] dark:divide-slate-700">
         {actions.map((item) => {
           const Icon = item.icon;
           return (
@@ -136,15 +119,15 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
               key={item.label}
               type="button"
               onClick={item.onClick}
-              className="w-full min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[#F6F8FA] active:bg-[#EDF2F7] transition-colors cursor-pointer"
+              className="w-full min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[#F6F8FA] dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-lg bg-[#EDF2F7] text-[#FF6F61] flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-lg bg-[#EDF2F7] dark:bg-slate-800 text-[#13879A] dark:text-[#00BFB2] flex items-center justify-center shrink-0">
                   <Icon className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#2A3890] truncate">{item.label}</p>
-                  <p className="text-[11px] text-slate-500 truncate">{item.hint}</p>
+                  <p className="text-xs font-bold text-[#2A3890] dark:text-white truncate">{item.label}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{item.hint}</p>
                 </div>
               </div>
               <span aria-hidden="true" className="text-xs text-slate-400">
@@ -155,11 +138,11 @@ export const MobileMorePanel: React.FC<MobileMorePanelProps> = ({
         })}
       </div>
 
-      <div className="p-3 bg-[#F6F8FA]">
+      <div className="p-3 bg-[#F6F8FA] dark:bg-slate-800/70">
         <button
           type="button"
           onClick={onResetProject}
-          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-xs font-bold text-red-700 transition-colors cursor-pointer"
+          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-bold text-red-700 dark:text-red-400 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-4 h-4" />
           <span>إعادة تعيين المشروع (0 مشاهد)</span>

@@ -131,7 +131,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
   const blocks = parseMarkdownBlocks(content);
 
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-[#2D3748]">
+    <div className="space-y-2.5 text-sm leading-relaxed text-[#2D3748] dark:text-slate-200">
       {blocks.map((block, idx) => {
         if (block.type === 'code') {
           return <CodeBlockView key={idx} language={block.language} code={block.code} />;
@@ -141,7 +141,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
             <div
               key={idx}
               dir="ltr"
-              className="my-2 rounded-xl border border-[#CBD5E1] bg-[#F6F8FA] px-4 py-2.5 text-center font-mono-tabular text-xs text-[#2A3890] overflow-x-auto"
+              className="my-2 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-4 py-2.5 text-center font-mono-tabular text-xs text-[#2A3890] dark:text-[#00BFB2] overflow-x-auto"
             >
               {block.expression}
             </div>
@@ -149,25 +149,25 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
         }
         if (block.type === 'table') {
           return (
-            <div key={idx} className="my-2 overflow-x-auto rounded-xl border border-[#CBD5E1]">
+            <div key={idx} className="my-2 overflow-x-auto rounded-xl border border-[#CBD5E1] dark:border-slate-700">
               <table className="w-full border-collapse text-xs text-start">
-                <thead className="bg-[#EDF2F7] text-[#2A3890]">
+                <thead className="bg-[#EDF2F7] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300">
                   <tr>
                     {block.headers.map((h, hi) => (
                       <th
                         key={hi}
-                        className="border-b border-[#CBD5E1] px-3 py-2 font-bold text-start whitespace-nowrap"
+                        className="border-b border-[#CBD5E1] dark:border-slate-700 px-3 py-2 font-bold text-start whitespace-nowrap"
                       >
                         {renderInlineSegments(parseInlineSegments(h))}
                       </th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-700 bg-white dark:bg-slate-900">
                   {block.rows.map((row, ri) => (
-                    <tr key={ri} className="hover:bg-[#F6F8FA]">
+                    <tr key={ri} className="hover:bg-[#F6F8FA] dark:hover:bg-slate-800/60">
                       {block.headers.map((_, ci) => (
-                        <td key={ci} className="px-3 py-2 text-[#2D3748]">
+                        <td key={ci} className="px-3 py-2 text-[#2D3748] dark:text-slate-200">
                           {renderInlineSegments(parseInlineSegments(row[ci] ?? ''))}
                         </td>
                       ))}
@@ -186,7 +186,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
                 ? 'text-[15px] font-bold'
                 : 'text-sm font-bold';
           return (
-            <h4 key={idx} className={`${sizeClass} text-[#2A3890] pt-1`}>
+            <h4 key={idx} className={`${sizeClass} text-[#2A3890] dark:text-sky-300 pt-1`}>
               {renderInlineSegments(parseInlineSegments(block.text))}
             </h4>
           );
@@ -195,7 +195,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
           return (
             <blockquote
               key={idx}
-              className="border border-[#CBD5E1] bg-[#EDF2F7] rounded-xl px-3.5 py-2 text-xs text-[#2D3748] whitespace-pre-wrap"
+              className="border border-[#CBD5E1] dark:border-slate-700 bg-[#EDF2F7] dark:bg-slate-800 rounded-xl px-3.5 py-2 text-xs text-[#2D3748] dark:text-slate-200 whitespace-pre-wrap"
             >
               {renderInlineSegments(parseInlineSegments(block.text))}
             </blockquote>
@@ -208,7 +208,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
               key={idx}
               className={`${
                 block.ordered ? 'list-decimal' : 'list-disc'
-              } list-inside space-y-1 text-sm text-[#2D3748]`}
+              } list-inside space-y-1 text-sm text-[#2D3748] dark:text-slate-200`}
             >
               {block.items.map((item, itemIdx) => (
                 <li key={itemIdx}>{renderInlineSegments(parseInlineSegments(item))}</li>
@@ -224,8 +224,8 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
       })}
 
       {groundingUrls && groundingUrls.length > 0 && (
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#F6F8FA] p-2.5 space-y-1.5 text-[11px]">
-          <p className="font-bold text-[#2A3890]">مصادر البحث الموثقة:</p>
+        <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/70 p-2.5 space-y-1.5 text-[11px]">
+          <p className="font-bold text-[#2A3890] dark:text-sky-300">مصادر البحث الموثقة:</p>
           <div className="flex flex-wrap gap-1.5">
             {groundingUrls.map((src) => (
               <a
@@ -233,9 +233,9 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
                 href={src.uri}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-[#2A3890] hover:border-[#FF6F61]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[#2A3890] dark:text-[#00BFB2] hover:border-[#13879A]"
               >
-                <ExternalLink className="w-3 h-3 text-[#FF6F61]" />
+                <ExternalLink className="w-3 h-3 text-[#13879A]" />
                 <span className="truncate max-w-[180px]">{src.title}</span>
               </a>
             ))}
@@ -246,14 +246,14 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
       {factCheck && (
         <div
           role="note"
-          className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 space-y-1.5 text-xs text-amber-950"
+          className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 p-3 space-y-1.5 text-xs text-amber-950 dark:text-amber-200"
         >
-          <div className="flex items-center gap-1.5 font-bold text-amber-900">
+          <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300">
             <AlertTriangle className="w-4 h-4 text-[#FF6F61] shrink-0" />
             <span>تنبيه وتصحيح معلومة (التحقق بالذكاء الاصطناعي)</span>
           </div>
           {factCheck.originalText && (
-            <p className="text-[11px] text-amber-900/80">
+            <p className="text-[11px] opacity-90">
               <strong>النص المذكور:</strong> {factCheck.originalText}
             </p>
           )}
@@ -262,30 +262,30 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
               <strong>الملاحظة:</strong> {factCheck.issue}
             </p>
           )}
-          <p className="text-xs font-semibold text-emerald-900 bg-emerald-50 border border-[#10B981]/40 rounded-lg px-2.5 py-1.5">
+          <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-[#10B981]/40 rounded-lg px-2.5 py-1.5">
             التصحيح الدقيق: {factCheck.correction}
           </p>
         </div>
       )}
 
       {mediaCard && (
-        <div className="rounded-xl border border-[#CBD5E1] bg-[#F6F8FA] p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800/70 p-3.5 space-y-2.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-[#2A3890] text-[#FF6F61] flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-[#2A3890] text-[#00BFB2] flex items-center justify-center shrink-0">
                 <Film className="w-4.5 h-4.5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#10B981]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#FF6F61]" />
-                  <span>تم تجهيز المشاهد تلقائياً بواسطة AFH Nexus</span>
+                  <Sparkles className="w-3.5 h-3.5 text-[#00BFB2]" />
+                  <span>تم تجهيز المشاهد تلقائياً بواسطة AFH AI</span>
                 </div>
-                <p className="text-sm font-bold text-[#2A3890] truncate">{mediaCard.title}</p>
+                <p className="text-sm font-bold text-[#2A3890] dark:text-white truncate">{mediaCard.title}</p>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#2D3748]/80 font-mono-tabular">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#2D3748]/80 dark:text-slate-300 font-mono-tabular">
             <span>{mediaCard.sceneCount} مشاهد</span>
             <span aria-hidden="true">·</span>
             <span dir="ltr">{mediaCard.totalDurationSec.toFixed(1)}s</span>
@@ -298,7 +298,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
               <button
                 type="button"
                 onClick={onOpenCanvasStage}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2A3890] hover:bg-[#1F2B73] text-white text-xs font-semibold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2A3890] hover:bg-[#1746D1] text-white text-xs font-semibold transition-colors cursor-pointer"
               >
                 <PlayCircle className="w-3.5 h-3.5" />
                 <span>معاينة وتحرير المشاهد</span>
@@ -308,9 +308,9 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
               <button
                 type="button"
                 onClick={onOpenExport}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:border-[#FF6F61] text-[#2D3748] text-xs font-semibold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-[#13879A] text-[#2D3748] dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-[#FF6F61]" />
+                <Download className="w-3.5 h-3.5 text-[#13879A]" />
                 <span>تصدير الفيديو</span>
               </button>
             )}

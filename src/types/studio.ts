@@ -85,7 +85,38 @@ export type MusicTrackId =
   | 'acoustic-warm'
   | 'custom';
 
-export type WorkspaceSection = 'chat' | 'images' | 'production';
+export type WorkspaceSection = 'home' | 'chat' | 'images' | 'production' | 'admin';
+
+export type AFHModelId =
+  | 'afh-flash'
+  | 'afh-pro'
+  | 'afh-code'
+  | 'afh-study'
+  | 'afh-creative'
+  | 'afh-vision'
+  | 'afh-research';
+
+export type AIProviderId =
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'openai_compat'
+  | 'elevenlabs';
+
+export type AFHCapability =
+  | 'chat'
+  | 'code'
+  | 'vision'
+  | 'documents'
+  | 'image'
+  | 'audio'
+  | 'search'
+  | 'maps'
+  | 'research'
+  | 'transcribe';
+
+export type ModelAvailabilityStatus = 'available' | 'limited' | 'disabled' | 'unconfigured';
 
 export interface CustomStroke {
   points: [number, number][];
@@ -111,6 +142,10 @@ export interface Scene {
   customStrokes?: CustomStroke[];
   customSketchLabel?: string;
   customImageDataUrl?: string;
+  customVideoDataUrl?: string;
+  customVideoName?: string;
+  preserveVideoAudio?: boolean;
+  videoAudioVolume?: number;
   beforeImageDataUrl?: string;
   imageRevealMode?: ImageRevealMode;
   handAction?: HandActionType;
@@ -210,6 +245,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  modelId?: string;
   attachments?: ChatAttachment[];
   factCheck?: FactCheckAlert;
   mediaCard?: GeneratedMediaCard;
@@ -226,6 +262,7 @@ export interface ChatSession {
   title: string;
   createdAt: string;
   updatedAt: string;
+  modelId?: AFHModelId | string;
   messages: ChatMessage[];
   isPinned?: boolean;
   isTemporary?: boolean;
@@ -261,15 +298,98 @@ export interface GeneratedImageItem {
   status: 'ready' | 'saved';
 }
 
+/** Public-facing AFH model info (strictly zero external provider or raw model IDs) */
 export interface AIModelInfo {
-  id: string;
+  id: AFHModelId | string;
   name: string;
-  provider: 'gemini' | 'openai' | 'elevenlabs';
-  capabilities: Array<'chat' | 'code' | 'vision' | 'image' | 'audio' | 'search' | 'transcribe'>;
+  badgeAr: string;
+  badgeEn: string;
+  capabilities: AFHCapability[];
+  acceptedMimePrefixes: string[];
   configured: boolean;
-  tier: 'standard' | 'paid-tier-required' | 'unconfigured';
+  enabled: boolean;
+  availability: ModelAvailabilityStatus;
+  tier: 'free' | 'paid' | 'unconfigured';
   isDefault?: boolean;
+  dailyLimit: number;
+  monthlyLimit: number;
   descriptionAr: string;
+  descriptionEn: string;
+}
+
+/** Admin-only model routing config (contains internal provider & raw model IDs) */
+export interface AdminAIModelConfig extends AIModelInfo {
+  provider: AIProviderId;
+  providerModel: string;
+  sortOrder: number;
+  requestsCount?: number;
+  errorsCount?: number;
+}
+
+export interface AdminProviderStatus {
+  provider: AIProviderId;
+  displayName: string;
+  configured: boolean;
+  enabled: boolean;
+  defaultModel: string;
+  baseUrl?: string | null;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string | null;
+  photoUrl: string | null;
+  role: 'user' | 'admin';
+  isSuspended: boolean;
+  dailyQuotaLimit: number;
+  monthlyQuotaLimit: number;
+  usageToday: number;
+  usageMonth: number;
+  conversationsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUsageLogRecord {
+  id: number;
+  uid: string | null;
+  modelId: string;
+  provider: string;
+  endpoint: string;
+  statusCode: number;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    totalUsers: number;
+    activeUsersToday: number;
+    totalConversations: number;
+    totalMessages: number;
+    totalRequestsToday: number;
+    totalRequestsMonth: number;
+    totalErrorsToday: number;
+  };
+  models: AdminAIModelConfig[];
+  providers: AdminProviderStatus[];
+  users: AdminUserRecord[];
+  recentErrors: AdminUsageLogRecord[];
+}
+
+export interface AccountUsageSummary {
+  uid: string;
+  email: string;
+  displayName: string | null;
+  role: 'user' | 'admin';
+  isAdmin: boolean;
+  isSuspended: boolean;
+  dailyUsed: number;
+  dailyLimit: number;
+  monthlyUsed: number;
+  monthlyLimit: number;
 }
 
 export interface AppSettings {
@@ -277,10 +397,17 @@ export interface AppSettings {
   theme: 'light' | 'dark' | 'system';
   density: 'comfortable' | 'compact';
   defaultWorkspace: WorkspaceSection;
-  accentColor: '#FF6F61' | '#2A3890' | '#13879A' | '#10B981';
+  accentColor: '#00D5FF' | '#1677FF' | '#00E6C7' | '#875BFF' | '#FF6F61';
+  brandPrimaryColor?: string;
+  brandStrongBlue?: string;
+  brandNavyColor?: string;
+  brandTurquoiseColor?: string;
+  brandLogoDataUrl?: string;
+  fontPreference?: 'cairo' | 'jakarta' | 'mono';
   sidebarCollapsedDefault: boolean;
-  defaultModel: string;
+  defaultModel: AFHModelId | string;
   streamingEnabled: boolean;
+  enterToSend: boolean;
   preferredVoiceProvider: VoiceProvider;
   preferredGeminiVoice: VoiceName;
   playbackSpeed: number;
@@ -290,6 +417,15 @@ export interface AppSettings {
   showWatermark: boolean;
   defaultMusicVolume: number;
   temporaryChatDefault: boolean;
+}
+
+export interface WorkspaceNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: 'info' | 'success' | 'warning';
+  createdAt: string;
+  read: boolean;
 }
 
 export interface ExportJobRecord {
@@ -304,3 +440,4 @@ export interface ExportJobRecord {
   status: 'completed' | 'failed' | 'validated';
   createdAt: string;
 }
+

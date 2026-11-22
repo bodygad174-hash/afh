@@ -1,10 +1,11 @@
 import type { ElevenLabsVoiceOption, ProjectState, Scene } from '../types/studio';
 
 export const OFFICIAL_AFH_LOGO_PATH =
-  '/assets/aistudio/file_00000000b64081f49dbb8faacad9ec7e_12ffc054.png';
+  '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg';
 export const OFFICIAL_AFH_BANNER_PATH =
-  '/assets/aistudio/file_000000006980820aa20a2eb1bf69ce33_0c432435.png';
-export const FALLBACK_AFH_LOGO_PATH = '/assets/aistudio/unnamed_85d7f1a0.jpg';
+  '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg';
+export const FALLBACK_AFH_LOGO_PATH =
+  '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg';
 
 export const CURATED_ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = [
   { voice_id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam — صوت رجالي عميق وواضح (متعدد اللغات)' },
@@ -15,7 +16,7 @@ export const CURATED_ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = [
 ];
 
 export const EMPTY_INITIAL_PROJECT: ProjectState = {
-  title: 'مشروع جديد — AFH Nexus',
+  title: 'مشروع جديد — AFH AI',
   subjectMode: 'general',
   voiceProvider: 'gemini',
   defaultVoice: 'Charon',
@@ -28,15 +29,15 @@ export const EMPTY_INITIAL_PROJECT: ProjectState = {
     customHeight: 1920,
     videoStyle: 'whiteboard',
     showPenHand: true,
-    topTitle: 'AFH Nexus',
-    bottomTitle: 'AFH Nexus',
+    topTitle: 'AFH AI',
+    bottomTitle: 'AFH AI',
     primaryColor: '#2A3890',
     accentColor: '#FF6F61',
     royalColor: '#2A3890',
     backgroundColor: '#FFFFFF',
     logoDataUrl: OFFICIAL_AFH_LOGO_PATH,
     captionStyle: 'classic',
-    brandProfileName: 'هوية AFH Nexus الرسمية',
+    brandProfileName: 'هوية AFH AI الرسمية',
     showFrameLines: true,
     penSpeed: 1.0,
     sleeveColor: '#2A3890',
@@ -46,7 +47,7 @@ export const EMPTY_INITIAL_PROJECT: ProjectState = {
 };
 
 export const AFH_OUTRO_9X16_PROJECT: ProjectState = {
-  title: 'خاتمة عمودية AFH Nexus (9:16)',
+  title: 'خاتمة عمودية AFH AI (9:16)',
   voiceProvider: 'gemini',
   defaultVoice: 'Charon',
   elevenLabsVoiceId: CURATED_ELEVENLABS_VOICES[0].voice_id,
@@ -56,8 +57,8 @@ export const AFH_OUTRO_9X16_PROJECT: ProjectState = {
     customHeight: 1920,
     videoStyle: 'whiteboard',
     showPenHand: true,
-    topTitle: 'AFH Nexus',
-    bottomTitle: 'AFH Nexus',
+    topTitle: 'AFH AI',
+    bottomTitle: 'AFH AI',
     primaryColor: '#2A3890',
     accentColor: '#FF6F61',
     royalColor: '#2A3890',
@@ -70,7 +71,7 @@ export const AFH_OUTRO_9X16_PROJECT: ProjectState = {
   scenes: [
     {
       id: 'outro-1',
-      headline: 'AFH Nexus — ذكاء اصطناعي متكامل',
+      headline: 'AFH AI — ذكاء اصطناعي متكامل',
       subline: 'من الفكرة إلى التنفيذ والإنتاج بالذكاء الاصطناعي',
       callout: 'للتواصل والاستفسار: 01030133360',
       narration: 'إيه إف إتش إيه آي، ذكاء اصطناعي متكامل لصناعة أفكارك ومشاريعك. للتواصل: 01030133360',
@@ -88,7 +89,7 @@ export const AFH_OUTRO_9X16_PROJECT: ProjectState = {
 };
 
 export const REFERENCE_INTRO_PROJECT: ProjectState = {
-  title: 'مقدمة AFH Nexus بالرسم المتصل (16:9)',
+  title: 'مقدمة AFH AI بالرسم المتصل (16:9)',
   voiceProvider: 'gemini',
   defaultVoice: 'Charon',
   elevenLabsVoiceId: CURATED_ELEVENLABS_VOICES[0].voice_id,
@@ -98,8 +99,8 @@ export const REFERENCE_INTRO_PROJECT: ProjectState = {
     customHeight: 720,
     videoStyle: 'whiteboard',
     showPenHand: true,
-    topTitle: 'AFH Nexus',
-    bottomTitle: 'AFH Nexus',
+    topTitle: 'AFH AI',
+    bottomTitle: 'AFH AI',
     primaryColor: '#2A3890',
     accentColor: '#FF6F61',
     royalColor: '#2A3890',
@@ -127,7 +128,7 @@ export const REFERENCE_INTRO_PROJECT: ProjectState = {
     {
       id: 'scene-2',
       headline: 'معاكم',
-      subline: 'AFH Nexus',
+      subline: 'AFH AI',
       narration: 'معاكم منصة إيه إف إتش إيه آي للذكاء الاصطناعي',
       icon: 'atom',
       layout: 'text-top-icon-bottom',
@@ -182,7 +183,7 @@ export const REFERENCE_INTRO_PROJECT: ProjectState = {
     },
     {
       id: 'scene-6',
-      headline: 'AFH Nexus — ذكاء اصطناعي',
+      headline: 'AFH AI — ذكاء اصطناعي',
       subline: '',
       callout: 'للتواصل والبدء: 01030133360',
       narration: 'إيه إف إتش إيه آي، ذكاء اصطناعي يصنع الفرق في كل مشروع',
@@ -210,14 +211,14 @@ export interface AITemplate {
 export const AI_TEMPLATES: AITemplate[] = [
   {
     id: 'afh-outro-9x16',
-    name: 'خاتمة علامة AFH Nexus عمودية',
+    name: 'خاتمة علامة AFH AI عمودية',
     subtitle: '1080×1920 · الشعار الرسمي + دعوة التواصل',
     badge: '9:16 وايت بورد',
     project: AFH_OUTRO_9X16_PROJECT,
   },
   {
     id: 'ref-intro',
-    name: 'عرض تعريفي AFH Nexus بالرسم المتصل',
+    name: 'عرض تعريفي AFH AI بالرسم المتصل',
     subtitle: '6 مشاهد · ستايل العرض المرجعي الكامل',
     badge: '16:9 وايت بورد',
     project: REFERENCE_INTRO_PROJECT,
@@ -238,8 +239,8 @@ export const AI_TEMPLATES: AITemplate[] = [
         customHeight: 720,
         videoStyle: 'blackboard',
         showPenHand: true,
-        topTitle: 'AFH Nexus · BRIEFING',
-        bottomTitle: 'AFH Nexus',
+        topTitle: 'AFH AI · BRIEFING',
+        bottomTitle: 'AFH AI',
         primaryColor: '#081B54',
         accentColor: '#2DD4BF',
         royalColor: '#FDE047',
@@ -268,7 +269,7 @@ export const AI_TEMPLATES: AITemplate[] = [
           id: 'bb-2',
           headline: '3 خطوات للإنتاج الذكي',
           subline: 'ارفع الملف · حلل المحتوى · صدّر النتيجة',
-          narration: 'ابدأ برفع الملف أو كتابة الفكرة، ثم دع AFH Nexus يحللها وينتج لك المشاهد تلقائياً.',
+          narration: 'ابدأ برفع الملف أو كتابة الفكرة، ثم دع AFH AI يحللها وينتج لك المشاهد تلقائياً.',
           icon: 'lightbulb',
           layout: 'text-top-icon-bottom',
           showDivider: true,
@@ -280,10 +281,10 @@ export const AI_TEMPLATES: AITemplate[] = [
         },
         {
           id: 'bb-3',
-          headline: 'ابدأ مشروعك الآن مع AFH Nexus',
+          headline: 'ابدأ مشروعك الآن مع AFH AI',
           subline: '',
           callout: 'للتواصل المباشر: 01030133360',
-          narration: 'جرّب القوة الكاملة للذكاء الاصطناعي مع منصة AFH Nexus.',
+          narration: 'جرّب القوة الكاملة للذكاء الاصطناعي مع منصة AFH AI.',
           icon: 'rocket',
           layout: 'logo-top-text-bottom',
           showDivider: true,
@@ -313,8 +314,8 @@ export const AI_TEMPLATES: AITemplate[] = [
         customHeight: 1920,
         videoStyle: 'kinetic-typography',
         showPenHand: false,
-        topTitle: 'AFH Nexus',
-        bottomTitle: 'AFH Nexus',
+        topTitle: 'AFH AI',
+        bottomTitle: 'AFH AI',
         primaryColor: '#081B54',
         accentColor: '#00BFB2',
         royalColor: '#1D4ED8',
@@ -329,7 +330,7 @@ export const AI_TEMPLATES: AITemplate[] = [
           id: 'rl-1',
           headline: 'أنتج فيديوهاتك في ثوانٍ!',
           subline: 'بقوة الذكاء الاصطناعي',
-          narration: 'اكتشف كيف تنتج محتوى بصري متكامل في ثوانٍ باستخدام AFH Nexus.',
+          narration: 'اكتشف كيف تنتج محتوى بصري متكامل في ثوانٍ باستخدام AFH AI.',
           icon: 'rocket',
           layout: 'text-top-icon-bottom',
           showDivider: true,
@@ -388,8 +389,8 @@ export const AI_TEMPLATES: AITemplate[] = [
         customHeight: 1080,
         videoStyle: 'motion-gradient',
         showPenHand: false,
-        topTitle: 'AFH Nexus',
-        bottomTitle: 'AFH Nexus',
+        topTitle: 'AFH AI',
+        bottomTitle: 'AFH AI',
         primaryColor: '#0F2B46',
         accentColor: '#0D9488',
         royalColor: '#0284C7',
@@ -416,7 +417,7 @@ export const AI_TEMPLATES: AITemplate[] = [
         },
         {
           id: 'sq-2',
-          headline: 'جرّب AFH Nexus اليوم',
+          headline: 'جرّب AFH AI اليوم',
           subline: '',
           callout: 'للتواصل: 01030133360',
           narration: 'تواصل معنا اليوم عبر الرقم 01030133360.',
@@ -449,8 +450,8 @@ export const AI_TEMPLATES: AITemplate[] = [
         customHeight: 820,
         videoStyle: 'dark-promo',
         showPenHand: false,
-        topTitle: 'AFH Nexus · CINEMA',
-        bottomTitle: 'AFH Nexus',
+        topTitle: 'AFH AI · CINEMA',
+        bottomTitle: 'AFH AI',
         primaryColor: '#081B54',
         accentColor: '#00E5D4',
         royalColor: '#38BDF8',
@@ -477,7 +478,7 @@ export const AI_TEMPLATES: AITemplate[] = [
         },
         {
           id: 'dp-2',
-          headline: 'AFH Nexus — شركاؤك في الابتكار',
+          headline: 'AFH AI — شركاؤك في الابتكار',
           subline: '',
           callout: 'للتواصل المباشر: 01030133360',
           narration: 'إيه إف إتش إيه آي، شركاؤك في الابتكار والذكاء الاصطناعي.',

@@ -455,6 +455,46 @@ function drawProgressiveImage(
   return { tipX: left + drawW * p, tipY: scanY };
 }
 
+function drawProgressiveVideo(
+  ctx: CanvasRenderingContext2D,
+  videoEl: HTMLVideoElement,
+  centerX: number,
+  centerY: number,
+  maxW: number,
+  maxH: number,
+  progress: number,
+  isDarkBackground: boolean
+): { tipX: number; tipY: number } | null {
+  if (videoEl.readyState < 2 || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0 || progress <= 0) {
+    return null;
+  }
+  const p = clamp01(progress);
+  const ratio = Math.min(maxW / videoEl.videoWidth, maxH / videoEl.videoHeight);
+  const drawW = videoEl.videoWidth * ratio;
+  const drawH = videoEl.videoHeight * ratio;
+  const left = centerX - drawW / 2;
+  const top = centerY - drawH / 2;
+  const radius = Math.max(10, Math.min(18, Math.min(drawW, drawH) * 0.06));
+
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, p * 2.2);
+  ctx.beginPath();
+  ctx.roundRect(left, top, drawW, drawH, radius);
+  ctx.clip();
+  ctx.drawImage(videoEl, left, top, drawW, drawH);
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = isDarkBackground ? 'rgba(255,255,255,0.22)' : 'rgba(42,56,144,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(left, top, drawW, drawH, radius);
+  ctx.stroke();
+  ctx.restore();
+
+  return null;
+}
+
 function drawProgressiveTextLine(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -628,7 +668,7 @@ function drawBrandEmblemOrLogo(
   ctx.stroke();
 
   if (includeWordmark) {
-    const brandLabel = brand.bottomTitle.trim() || brand.topTitle.trim() || 'AFH Nexus';
+    const brandLabel = brand.bottomTitle.trim() || brand.topTitle.trim() || 'AFH AI';
     ctx.font = '800 44px "Plus Jakarta Sans", "Cairo", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -919,6 +959,7 @@ export interface RendererAssets {
   sceneImg?: HTMLImageElement | null;
   beforeImg?: HTMLImageElement | null;
   penImg?: HTMLImageElement | null;
+  sceneVideo?: HTMLVideoElement | null;
 }
 
 function applyTransitionTransform(
@@ -1019,6 +1060,7 @@ function renderSceneLayer(
   const hasSubline = scene.subline.trim().length > 0;
   const hasCallout = Boolean(scene.callout && scene.callout.trim().length > 0);
   const hasCustomSketch = Boolean(scene.customStrokes && scene.customStrokes.length > 0);
+  const hasCustomVideo = Boolean(scene.customVideoDataUrl && assets.sceneVideo);
   const hasCustomImage = Boolean(
     (scene.customImageDataUrl && assets.sceneImg) ||
       (scene.beforeImageDataUrl && assets.beforeImg)
@@ -1031,7 +1073,8 @@ function renderSceneLayer(
     (scene.icon !== 'none' ||
       scene.layout === 'logo-top-text-bottom' ||
       hasCustomSketch ||
-      hasCustomImage);
+      hasCustomImage ||
+      hasCustomVideo);
 
   const baseScale = isPortrait
     ? Math.min(w / 1080, stageH / 1450)
@@ -1130,6 +1173,17 @@ function renderSceneLayer(
         logoBoxSize * compress,
         !headlineMentionsBrand,
         assets.logoImg
+      );
+    } else if (hasCustomVideo && assets.sceneVideo) {
+      iconTip = drawProgressiveVideo(
+        ctx,
+        assets.sceneVideo,
+        cx,
+        yMap.logoOrIcon,
+        mainIconSize * 1.55 * compress,
+        mainIconSize * 1.2 * compress,
+        phases.iconProgress,
+        palette.isDark
       );
     } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
       iconTip = drawProgressiveImage(
@@ -1256,7 +1310,18 @@ function renderSceneLayer(
 
   if (yMap.bottomIcon !== undefined) {
     let iconTip: { tipX: number; tipY: number } | null = null;
-    if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
+    if (hasCustomVideo && assets.sceneVideo) {
+      iconTip = drawProgressiveVideo(
+        ctx,
+        assets.sceneVideo,
+        cx,
+        yMap.bottomIcon,
+        mainIconSize * 1.55 * compress,
+        mainIconSize * 1.2 * compress,
+        phases.iconProgress,
+        palette.isDark
+      );
+    } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
       iconTip = drawProgressiveImage(
         ctx,
         assets.sceneImg || assets.beforeImg!,
@@ -1443,11 +1508,11 @@ export function renderWhiteboardFrame(
     ctx.font = `800 ${Math.round(Math.max(20, Math.min(40, minDim * 0.04)))}px "Cairo", "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('AFH Nexus — ذكاء اصطناعي', w / 2, midY + 18);
+    ctx.fillText('AFH AI — ذكاء اصطناعي', w / 2, midY + 18);
 
     ctx.fillStyle = palette.isDark ? '#CBD5E1' : '#64748B';
     ctx.font = `600 ${Math.round(Math.max(14, Math.min(24, minDim * 0.025)))}px "Cairo", sans-serif`;
-    ctx.fillText('ابدأ المحادثة مع AFH Nexus أو أضف مشهداً يدوياً أو اختر قالباً جاهزاً', w / 2, midY + 62);
+    ctx.fillText('ابدأ المحادثة مع AFH AI أو أضف مشهداً يدوياً أو اختر قالباً جاهزاً', w / 2, midY + 62);
     return { activeSceneIndex: -1, totalDurationSec: 0 };
   }
 

@@ -13,9 +13,9 @@ import {
 } from './timeline';
 import { getStrokeLength, ICON_DEFINITIONS, sampleStrokeAt } from './icons';
 import { EMPTY_INITIAL_PROJECT } from '../data/presets';
+import { AFH_COLORS } from '../theme/designTokens';
 import { buildProjectJsonSpec, buildProjectMasterPrompt } from '../utils/promptExporter';
 import {
-  AI_UX_8_PROMPTS,
   MOBILE_TABS,
   resolveLayoutMode,
   TABLET_DRAWER_TABS,
@@ -47,10 +47,10 @@ const SAMPLE_SCENES: Scene[] = [
   },
   {
     id: 's2',
-    headline: 'AFH Nexus',
+    headline: 'AFH AI',
     subline: 'ذكاء اصطناعي متكامل',
     callout: 'للتواصل المباشر: 01030133360',
-    narration: 'AFH Nexus ذكاء اصطناعي متكامل. للتواصل المباشر 01030133360',
+    narration: 'AFH AI ذكاء اصطناعي متكامل. للتواصل المباشر 01030133360',
     icon: 'rocket',
     layout: 'logo-top-text-bottom',
     showDivider: true,
@@ -60,6 +60,9 @@ const SAMPLE_SCENES: Scene[] = [
     headlineColor: 'primary',
     sublineColor: 'accent',
     durationSec: 10.0,
+    customVideoDataUrl: 'data:video/mp4;base64,AAA',
+    preserveVideoAudio: true,
+    videoAudioVolume: 0.85,
   },
 ];
 
@@ -110,6 +113,8 @@ test('deleteSceneFromList removes scenes cleanly down to 0 scenes', () => {
   const afterFirst = deleteSceneFromList(SAMPLE_SCENES, 's1');
   assert.equal(afterFirst.length, 1);
   assert.equal(afterFirst[0].id, 's2');
+  assert.equal(afterFirst[0].preserveVideoAudio, true);
+  assert.equal(afterFirst[0].videoAudioVolume, 0.85);
 
   const afterFinal = deleteSceneFromList(afterFirst, 's2');
   assert.equal(afterFinal.length, 0);
@@ -118,8 +123,8 @@ test('deleteSceneFromList removes scenes cleanly down to 0 scenes', () => {
 
 test('detectTextDirection detects Arabic as rtl and English as ltr', () => {
   assert.equal(detectTextDirection('أهلاً وسهلاً بكم'), 'rtl');
-  assert.equal(detectTextDirection('AFH Nexus'), 'ltr');
-  assert.equal(detectTextDirection('معاكم AFH Nexus'), 'rtl');
+  assert.equal(detectTextDirection('AFH AI'), 'ltr');
+  assert.equal(detectTextDirection('معاكم AFH AI'), 'rtl');
 });
 
 test('computeTimeline builds contiguous non-overlapping scene windows', () => {
@@ -208,14 +213,14 @@ test('buildStoryboardSyncPlan links timing, narration segment, visual summary, a
     elevenLabsVoiceId: 'v1',
     brand: {
       aspectRatio: '16:9',
-      topTitle: 'AFH Nexus',
-      bottomTitle: 'AFH Nexus',
-      primaryColor: '#081B54',
+      topTitle: 'AFH AI',
+      bottomTitle: 'AFH AI',
+      primaryColor: '#2A3890',
       accentColor: '#00BFB2',
       backgroundColor: '#FFFFFF',
       showFrameLines: true,
       penSpeed: 1.0,
-      sleeveColor: '#081B54',
+      sleeveColor: '#0F2B46',
       defaultTransition: 'zoom-in',
     },
     scenes: [
@@ -241,9 +246,17 @@ test('buildStoryboardSyncPlan links timing, narration segment, visual summary, a
   assert.equal(rows[1].handAction, 'point-and-highlight');
 });
 
-test('empty 0-scene project starts clean with AFH Nexus identity and exports master prompt + JSON spec', () => {
+test('AFH AI brand palette, 0-scene startup project, and spec export match specification', () => {
+  assert.equal(AFH_COLORS.royalBlue, '#2A3890');
+  assert.equal(AFH_COLORS.strongBlue, '#1746D1');
+  assert.equal(AFH_COLORS.navy, '#0F2B46');
+  assert.equal(AFH_COLORS.turquoise, '#13879A');
+  assert.equal(AFH_COLORS.brightTurquoise, '#00BFB2');
+  assert.equal(AFH_COLORS.coral, '#FF6F61');
+  assert.equal(AFH_COLORS.success, '#10B981');
+
   assert.equal(EMPTY_INITIAL_PROJECT.scenes.length, 0);
-  assert.equal(EMPTY_INITIAL_PROJECT.brand.bottomTitle, 'AFH Nexus');
+  assert.equal(EMPTY_INITIAL_PROJECT.brand.bottomTitle, 'AFH AI');
   assert.equal(DEFAULT_APP_SETTINGS.theme, 'light');
   assert.equal(DEFAULT_APP_SETTINGS.defaultModel, 'gemini-4-hydrogen');
 
@@ -252,13 +265,11 @@ test('empty 0-scene project starts clean with AFH Nexus identity and exports mas
   assert.equal(totalDurationSec, 0);
   assert.equal(findActiveScene(entries, 0), null);
 
-  assert.equal(AI_UX_8_PROMPTS.length, 8);
   const promptText = buildProjectMasterPrompt(EMPTY_INITIAL_PROJECT, 'إضافة أمثلة تفاعلية');
-  assert.ok(promptText.includes('AFH Nexus'));
+  assert.ok(promptText.includes('AFH AI'));
   assert.ok(promptText.includes('Scenes Count: 0'));
   assert.ok(promptText.includes('[0 Scenes]'));
   assert.ok(promptText.includes('إضافة أمثلة تفاعلية'));
-  assert.ok(promptText.includes('8 Core System & UI/UX Module Prompts'));
   assert.ok(promptText.includes('[MOBILE]'));
   assert.ok(promptText.includes('[TABLET]'));
   assert.ok(promptText.includes('[DESKTOP]'));
@@ -268,12 +279,12 @@ test('empty 0-scene project starts clean with AFH Nexus identity and exports mas
     project: { sceneCount: number };
     customImprovements: string;
   };
-  assert.equal(jsonSpec.platform, 'AFH Nexus');
+  assert.equal(jsonSpec.platform, 'AFH AI');
   assert.equal(jsonSpec.project.sceneCount, 0);
   assert.equal(jsonSpec.customImprovements, 'تحديث');
 });
 
-test('resolveLayoutMode selects mobile, tablet, desktop and honors AFH Nexus mobile 5-tab bar', () => {
+test('resolveLayoutMode selects mobile, tablet, desktop and honors AFH AI mobile 4-tab bar', () => {
   assert.equal(resolveLayoutMode(390), 'mobile');
   assert.equal(resolveLayoutMode(767), 'mobile');
   assert.equal(resolveLayoutMode(768), 'tablet');
@@ -286,7 +297,7 @@ test('resolveLayoutMode selects mobile, tablet, desktop and honors AFH Nexus mob
 
   assert.deepEqual(
     MOBILE_TABS.map((t) => t.label),
-    ['المحادثة', 'المشاهد', 'الهوية', 'الصوت', 'المزيد']
+    ['المحادثة', 'الصور', 'المشاريع', 'المزيد']
   );
   assert.equal(TABLET_DRAWER_TABS.length, 4);
 });
