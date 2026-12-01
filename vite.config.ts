@@ -24,12 +24,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'AFH AI — منصة الذكاء الاصطناعي',
+          name: 'AFH AI — One Platform. Your AI. Your Identity.',
           short_name: 'AFH AI',
           description:
-            'منصة AFH AI للذكاء الاصطناعي المتكامل: محادثة ذكية، صوت مباشر، وتوليد الصور والمشاهد والفيديوهات بجميع المقاسات.',
-          theme_color: '#2A3890',
-          background_color: '#E2E4F0',
+            'كل الذكاء الاصطناعي في مكان واحد — منصة AFH AI للمحادثة الذكية، البرمجة، الرؤية البصرية، البحث العميق، والصور والفيديو.',
+          theme_color: '#080D19',
+          background_color: '#080D19',
           display: 'standalone',
           orientation: 'any',
           dir: 'rtl',

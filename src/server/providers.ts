@@ -5,10 +5,19 @@ export interface ProviderChatInput {
   provider: AIProviderId;
   providerModel: string;
   baseUrl?: string | null;
+  apiKeyOverride?: string | null;
   systemInstruction: string;
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   attachments: Array<{ name?: string; mimeType?: string; dataBase64?: string }>;
   useWebSearch?: boolean;
+}
+
+export function resolveAnthropicMessagesUrl(customBaseUrl?: string | null): string {
+  const raw = (customBaseUrl || process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').trim();
+  const clean = raw.replace(/\/+$/, '');
+  if (clean.endsWith('/v1/messages')) return clean;
+  if (clean.endsWith('/v1')) return `${clean}/messages`;
+  return `${clean}/v1/messages`;
 }
 
 export function isProviderEnvConfigured(provider: AIProviderId): boolean {
@@ -22,10 +31,7 @@ export function isProviderEnvConfigured(provider: AIProviderId): boolean {
     case 'deepseek':
       return Boolean(process.env.DEEPSEEK_API_KEY?.trim());
     case 'openai_compat':
-      return Boolean(
-        process.env.OPENAI_COMPAT_API_KEY?.trim() &&
-          process.env.OPENAI_COMPAT_BASE_URL?.trim()
-      );
+      return false;
     case 'elevenlabs':
       return Boolean(process.env.ELEVENLABS_API_KEY?.trim());
     default:
@@ -33,8 +39,30 @@ export function isProviderEnvConfigured(provider: AIProviderId): boolean {
   }
 }
 
-export function createGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+export function resolveEffectiveProviderKey(
+  provider: AIProviderId,
+  apiKeyOverride?: string | null
+): string | null {
+  const custom = apiKeyOverride?.trim();
+  if (custom) return custom;
+  switch (provider) {
+    case 'gemini':
+      return process.env.GEMINI_API_KEY?.trim() || null;
+    case 'openai':
+      return process.env.OPENAI_API_KEY?.trim() || null;
+    case 'anthropic':
+      return process.env.ANTHROPIC_API_KEY?.trim() || null;
+    case 'deepseek':
+      return process.env.DEEPSEEK_API_KEY?.trim() || null;
+    case 'elevenlabs':
+      return process.env.ELEVENLABS_API_KEY?.trim() || null;
+    default:
+      return null;
+  }
+}
+
+export function createGeminiClient(apiKeyOverride?: string | null) {
+  const apiKey = resolveEffectiveProviderKey('gemini', apiKeyOverride);
   if (!apiKey) {
     throw new Error('PROVIDER_UNCONFIGURED:GEMINI_API_KEY');
   }
@@ -48,23 +76,42 @@ export function createGeminiClient() {
   });
 }
 
-function getOpenAICompatConfig(provider: AIProviderId, customBaseUrl?: string | null) {
+function getOpenAICompatConfig(
+  provider: AIProviderId,
+  customBaseUrl?: string | null,
+  apiKeyOverride?: string | null
+) {
   if (provider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const apiKey = resolveEffectiveProviderKey('openai', apiKeyOverride);
     if (!apiKey) throw new Error('PROVIDER_UNCONFIGURED:OPENAI_API_KEY');
-    return { apiKey, baseUrl: 'https://api.openai.com/v1' };
+    const base = (customBaseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    return { apiKey, baseUrl: base.endsWith('/v1') ? base : `${base}/v1` };
   }
   if (provider === 'deepseek') {
-    const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+    const apiKey = resolveEffectiveProviderKey('deepseek', apiKeyOverride);
     if (!apiKey) throw new Error('PROVIDER_UNCONFIGURED:DEEPSEEK_API_KEY');
-    return { apiKey, baseUrl: 'https://api.deepseek.com/v1' };
+    const base = (customBaseUrl || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
+    return { apiKey, baseUrl: base.endsWith('/v1') ? base : `${base}/v1` };
   }
-  const apiKey = process.env.OPENAI_COMPAT_API_KEY?.trim();
-  const baseUrl = (customBaseUrl || process.env.OPENAI_COMPAT_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (!apiKey || !baseUrl) {
-    throw new Error('PROVIDER_UNCONFIGURED:OPENAI_COMPAT_API_KEY');
+  throw new Error('PROVIDER_UNCONFIGURED:UNSUPPORTED_LOCAL_API');
+}
+
+function decodeAttachmentAsTextIfReadable(att: {
+  name?: string;
+  mimeType?: string;
+  dataBase64?: string;
+}): string | null {
+  if (!att.dataBase64 || !att.mimeType) return null;
+  const mime = att.mimeType.toLowerCase();
+  if (mime.startsWith('text/') || mime === 'application/json') {
+    try {
+      const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf-8').slice(0, 24_000);
+      return `[Attached file: ${att.name || 'document'} (${mime})]\n${decoded}`;
+    } catch {
+      return null;
+    }
   }
-  return { apiKey, baseUrl };
+  return null;
 }
 
 export async function streamProviderChat(
@@ -77,7 +124,7 @@ export async function streamProviderChat(
   const { provider, providerModel, systemInstruction, messages, attachments, useWebSearch } = input;
 
   if (provider === 'gemini') {
-    const ai = createGeminiClient();
+    const ai = createGeminiClient(input.apiKeyOverride);
     const historyText = messages
       .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
       .join('\n\n');
@@ -143,25 +190,58 @@ export async function streamProviderChat(
   }
 
   if (provider === 'anthropic') {
-    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+    const apiKey = resolveEffectiveProviderKey('anthropic', input.apiKeyOverride);
     if (!apiKey) throw new Error('PROVIDER_UNCONFIGURED:ANTHROPIC_API_KEY');
 
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const endpoint = resolveAnthropicMessagesUrl(input.baseUrl);
+    const formattedMessages = messages.map((m, idx) => {
+      const isLastUser = m.role === 'user' && idx === messages.length - 1;
+      if (!isLastUser || attachments.length === 0) {
+        return {
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: String(m.text || ''),
+        };
+      }
+      const blocks: Array<Record<string, unknown>> = [{ type: 'text', text: String(m.text || '') }];
+      for (const att of attachments) {
+        if (att.dataBase64 && att.mimeType?.startsWith('image/')) {
+          blocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: att.mimeType,
+              data: att.dataBase64,
+            },
+          });
+        } else {
+          const decodedText = decodeAttachmentAsTextIfReadable(att);
+          if (decodedText) {
+            blocks.push({ type: 'text', text: decodedText });
+          } else if (att.name) {
+            blocks.push({
+              type: 'text',
+              text: `[Attached file: ${att.name} (${att.mimeType || 'file'})]`,
+            });
+          }
+        }
+      }
+      return { role: 'user', content: blocks };
+    });
+
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
         'content-type': 'application/json',
       },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: providerModel || 'claude-3-5-sonnet-latest',
         max_tokens: 4096,
         stream: true,
         system: systemInstruction,
-        messages: messages.map((m) => ({
-          role: m.role === 'user' ? 'user' : 'assistant',
-          content: String(m.text || ''),
-        })),
+        messages: formattedMessages,
       }),
     });
 
@@ -204,23 +284,50 @@ export async function streamProviderChat(
     return { reply: fullText.trim() };
   }
 
-  // OpenAI / DeepSeek / OpenAI-Compatible streaming
-  const { apiKey, baseUrl } = getOpenAICompatConfig(provider, input.baseUrl);
+  const { apiKey, baseUrl } = getOpenAICompatConfig(provider, input.baseUrl, input.apiKeyOverride);
+  const formattedOpenAIMessages = messages.map((m, idx) => {
+    const isLastUser = m.role === 'user' && idx === messages.length - 1;
+    if (!isLastUser || attachments.length === 0) {
+      return {
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.text || ''),
+      };
+    }
+    const parts: Array<Record<string, unknown>> = [{ type: 'text', text: String(m.text || '') }];
+    for (const att of attachments) {
+      if (att.dataBase64 && att.mimeType?.startsWith('image/')) {
+        parts.push({
+          type: 'image_url',
+          image_url: { url: `data:${att.mimeType};base64,${att.dataBase64}` },
+        });
+      } else {
+        const decodedText = decodeAttachmentAsTextIfReadable(att);
+        if (decodedText) {
+          parts.push({ type: 'text', text: decodedText });
+        } else if (att.name) {
+          parts.push({
+            type: 'text',
+            text: `[Attached file: ${att.name} (${att.mimeType || 'file'})]`,
+          });
+        }
+      }
+    }
+    return { role: 'user', content: parts };
+  });
+
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       model: providerModel || 'gpt-4o-mini',
       stream: true,
       messages: [
         { role: 'system', content: systemInstruction },
-        ...messages.map((m) => ({
-          role: m.role === 'user' ? 'user' : 'assistant',
-          content: String(m.text || ''),
-        })),
+        ...formattedOpenAIMessages,
       ],
     }),
   });
@@ -278,4 +385,57 @@ export async function completeProviderChat(
     reply: result.reply || collected.trim(),
     groundingUrls: result.groundingUrls,
   };
+}
+
+export async function testProviderConnection(
+  provider: AIProviderId,
+  providerModel: string,
+  baseUrl?: string | null,
+  apiKeyOverride?: string | null
+): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  const started = Date.now();
+  try {
+    const effectiveKey = resolveEffectiveProviderKey(provider, apiKeyOverride);
+    if (!effectiveKey) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        message: 'API key is not configured on the server or database.',
+      };
+    }
+
+    if (provider === 'elevenlabs') {
+      const res = await fetch('https://api.elevenlabs.io/v1/voices', {
+        headers: { 'xi-api-key': effectiveKey },
+        signal: AbortSignal.timeout(15_000),
+      });
+      return {
+        ok: res.ok,
+        latencyMs: Date.now() - started,
+        message: res.ok ? 'ElevenLabs connection verified.' : `HTTP ${res.status}`,
+      };
+    }
+
+    const result = await completeProviderChat({
+      provider,
+      providerModel,
+      baseUrl,
+      apiKeyOverride: effectiveKey,
+      systemInstruction: 'Reply with OK.',
+      messages: [{ role: 'user', text: 'Ping' }],
+      attachments: [],
+      useWebSearch: false,
+    });
+    return {
+      ok: Boolean(result.reply),
+      latencyMs: Date.now() - started,
+      message: result.reply ? 'Provider connection verified.' : 'Empty response received.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      message: err instanceof Error ? err.message : 'Connection failed.',
+    };
+  }
 }

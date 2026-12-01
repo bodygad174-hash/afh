@@ -394,12 +394,6 @@ export const SUPPORTED_PROVIDERS: Array<{
     envVar: 'DEEPSEEK_API_KEY',
     defaultModel: 'deepseek-chat',
   },
-  {
-    provider: 'openai_compat',
-    displayName: 'OpenAI-Compatible Endpoint',
-    envVar: 'OPENAI_COMPAT_API_KEY',
-    defaultModel: 'custom-model',
-  },
 ];
 
 export const CAPABILITY_LABELS: Record<

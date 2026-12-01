@@ -265,6 +265,8 @@ export interface ChatSession {
   modelId?: AFHModelId | string;
   messages: ChatMessage[];
   isPinned?: boolean;
+  isArchived?: boolean;
+  projectId?: string | null;
   isTemporary?: boolean;
   folderName?: string;
 }
@@ -321,6 +323,10 @@ export interface AIModelInfo {
 export interface AdminAIModelConfig extends AIModelInfo {
   provider: AIProviderId;
   providerModel: string;
+  providerBaseUrl?: string | null;
+  fallbackModelId?: string | null;
+  maxContextTokens?: number;
+  isPaidProvider?: boolean;
   sortOrder: number;
   requestsCount?: number;
   errorsCount?: number;
@@ -333,6 +339,10 @@ export interface AdminProviderStatus {
   enabled: boolean;
   defaultModel: string;
   baseUrl?: string | null;
+  hasCustomApiKey?: boolean;
+  keyLast4?: string | null;
+  priority?: number;
+  healthStatus?: string;
 }
 
 export interface AdminUserRecord {
@@ -377,6 +387,8 @@ export interface AdminOverviewData {
   providers: AdminProviderStatus[];
   users: AdminUserRecord[];
   recentErrors: AdminUsageLogRecord[];
+  tools?: ToolConfigRecord[];
+  auditLogs?: AuditLogRecord[];
 }
 
 export interface AccountUsageSummary {
@@ -408,6 +420,7 @@ export interface AppSettings {
   defaultModel: AFHModelId | string;
   streamingEnabled: boolean;
   enterToSend: boolean;
+  memoryEnabled: boolean;
   preferredVoiceProvider: VoiceProvider;
   preferredGeminiVoice: VoiceName;
   playbackSpeed: number;
@@ -417,6 +430,79 @@ export interface AppSettings {
   showWatermark: boolean;
   defaultMusicVolume: number;
   temporaryChatDefault: boolean;
+}
+
+export type ToolHonestStatus = 'working' | 'unavailable' | 'coming_soon';
+
+export interface ToolConfigRecord {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  descriptionAr: string;
+  descriptionEn: string;
+  category: string;
+  status: ToolHonestStatus;
+  enabled: boolean;
+  requiresAuth: boolean;
+  statusReasonAr: string | null;
+  statusReasonEn: string | null;
+  updatedAt: string;
+}
+
+export interface AIProjectRecord {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  defaultModelId: string;
+  color: string;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserMemoryRecord {
+  id: string;
+  content: string;
+  category: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedPromptRecord {
+  id: string;
+  title: string;
+  content: string;
+  category: string;
+  language: 'ar' | 'en';
+  isGlobal: boolean;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  actorUid: string | null;
+  actorEmail: string | null;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  details: Record<string, unknown> | null;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+export interface UserFileRecord {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  extractedText: string | null;
+  extractionStatus: string;
+  sha256: string | null;
+  createdAt: string;
 }
 
 export interface WorkspaceNotification {

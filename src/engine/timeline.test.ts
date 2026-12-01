@@ -247,18 +247,19 @@ test('buildStoryboardSyncPlan links timing, narration segment, visual summary, a
 });
 
 test('AFH AI brand palette, 0-scene startup project, and spec export match specification', () => {
-  assert.equal(AFH_COLORS.royalBlue, '#2A3890');
-  assert.equal(AFH_COLORS.strongBlue, '#1746D1');
-  assert.equal(AFH_COLORS.navy, '#0F2B46');
-  assert.equal(AFH_COLORS.turquoise, '#13879A');
-  assert.equal(AFH_COLORS.brightTurquoise, '#00BFB2');
+  assert.equal(AFH_COLORS.electricBlue, '#1677FF');
+  assert.equal(AFH_COLORS.royalBlue, '#1677FF');
+  assert.equal(AFH_COLORS.strongBlue, '#00D5FF');
+  assert.equal(AFH_COLORS.navy, '#080D19');
+  assert.equal(AFH_COLORS.turquoise, '#00E6C7');
+  assert.equal(AFH_COLORS.brightTurquoise, '#00E6C7');
   assert.equal(AFH_COLORS.coral, '#FF6F61');
   assert.equal(AFH_COLORS.success, '#10B981');
 
   assert.equal(EMPTY_INITIAL_PROJECT.scenes.length, 0);
   assert.equal(EMPTY_INITIAL_PROJECT.brand.bottomTitle, 'AFH AI');
-  assert.equal(DEFAULT_APP_SETTINGS.theme, 'light');
-  assert.equal(DEFAULT_APP_SETTINGS.defaultModel, 'gemini-4-hydrogen');
+  assert.equal(DEFAULT_APP_SETTINGS.theme, 'dark');
+  assert.equal(DEFAULT_APP_SETTINGS.defaultModel, 'afh-flash');
 
   const { entries, totalDurationSec } = computeTimeline(EMPTY_INITIAL_PROJECT.scenes);
   assert.equal(entries.length, 0);

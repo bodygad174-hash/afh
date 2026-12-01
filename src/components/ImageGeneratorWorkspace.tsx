@@ -15,6 +15,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import type { UILanguage } from '../i18n/translations';
 import type {
   GeneratedImageItem,
   ImageAspectRatioOption,
@@ -24,57 +25,71 @@ import type {
 import { safeParseJsonResponse } from '../utils/httpUtils';
 
 interface ImageGeneratorWorkspaceProps {
+  language?: UILanguage;
   images: GeneratedImageItem[];
   initialPrompt?: string;
+  imageAvailable?: boolean;
+  imageUnavailableReason?: 'paid_key_required' | 'unconfigured' | null;
+  onRefreshCapabilities?: () => void;
   onAddImages: (items: GeneratedImageItem[]) => void;
   onDeleteImage: (id: string) => void;
   onUseAsVideoScene: (img: GeneratedImageItem) => void;
   onSaveToProject: (img: GeneratedImageItem) => void;
 }
 
-const STYLE_OPTIONS: Array<{ id: ImageStylePreset; label: string }> = [
-  { id: 'realistic', label: 'واقعي (Realistic)' },
-  { id: 'cinematic', label: 'سينمائي (Cinematic)' },
-  { id: 'illustration', label: 'رسم توضيحي (Illustration)' },
-  { id: '3d', label: 'ثلاثي الأبعاد (3D)' },
-  { id: 'minimal', label: 'بسيط أنيق (Minimal)' },
-  { id: 'whiteboard', label: 'رسم وايت بورد' },
-  { id: 'corporate', label: 'تجاري حديث' },
-  { id: 'anime', label: 'أنمي (Anime)' },
-  { id: 'custom', label: 'مخصص حسب الوصف' },
+const STYLE_OPTIONS: Array<{ id: ImageStylePreset; labelAr: string; labelEn: string }> = [
+  { id: 'realistic', labelAr: 'واقعي (Realistic)', labelEn: 'Realistic' },
+  { id: 'cinematic', labelAr: 'سينمائي (Cinematic)', labelEn: 'Cinematic' },
+  { id: 'illustration', labelAr: 'رسم توضيحي (Illustration)', labelEn: 'Illustration' },
+  { id: '3d', labelAr: 'ثلاثي الأبعاد (3D)', labelEn: '3D Render' },
+  { id: 'minimal', labelAr: 'بسيط أنيق (Minimal)', labelEn: 'Minimal' },
+  { id: 'whiteboard', labelAr: 'رسم وايت بورد', labelEn: 'Whiteboard' },
+  { id: 'corporate', labelAr: 'تجاري حديث', labelEn: 'Modern Brand' },
+  { id: 'anime', labelAr: 'أنمي (Anime)', labelEn: 'Anime' },
+  { id: 'custom', labelAr: 'مخصص حسب الوصف', labelEn: 'Custom Style' },
 ];
 
-const ASPECT_OPTIONS: Array<{ id: ImageAspectRatioOption; label: string }> = [
-  { id: '1:1', label: '1:1 مربع' },
-  { id: '4:5', label: '4:5 بورتريه' },
-  { id: '9:16', label: '9:16 عمودي' },
-  { id: '16:9', label: '16:9 عريض' },
-  { id: '3:2', label: '3:2 أفقي' },
-  { id: '2:3', label: '2:3 طولي' },
+const ASPECT_OPTIONS: Array<{ id: ImageAspectRatioOption; labelAr: string; labelEn: string }> = [
+  { id: '1:1', labelAr: '1:1 مربع', labelEn: '1:1 Square' },
+  { id: '4:5', labelAr: '4:5 بورتريه', labelEn: '4:5 Portrait' },
+  { id: '9:16', labelAr: '9:16 عمودي', labelEn: '9:16 Story' },
+  { id: '16:9', labelAr: '16:9 عريض', labelEn: '16:9 Wide' },
+  { id: '3:2', labelAr: '3:2 أفقي', labelEn: '3:2 Photo' },
+  { id: '2:3', labelAr: '2:3 طولي', labelEn: '2:3 Tall' },
 ];
 
 const RESOLUTION_OPTIONS: ImageResolutionOption[] = ['1K', '2K', '4K'];
 
 export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = ({
+  language = 'ar',
   images,
   initialPrompt,
+  imageAvailable = true,
+  imageUnavailableReason = null,
+  onRefreshCapabilities,
   onAddImages,
   onDeleteImage,
   onUseAsVideoScene,
   onSaveToProject,
 }) => {
+  const isAr = language === 'ar';
+  const [localBlockedReason, setLocalBlockedReason] = useState<'paid_key_required' | 'unconfigured' | null>(null);
+  const effectiveUnavailableReason = !imageAvailable
+    ? imageUnavailableReason || 'unconfigured'
+    : localBlockedReason;
   const [prompt, setPrompt] = useState(initialPrompt || '');
   useEffect(() => {
     if (initialPrompt) {
       setPrompt(initialPrompt);
     }
   }, [initialPrompt]);
+
   const [negativePrompt, setNegativePrompt] = useState('');
   const [style, setStyle] = useState<ImageStylePreset>('realistic');
   const [aspectRatio, setAspectRatio] = useState<ImageAspectRatioOption>('1:1');
   const [resolution, setResolution] = useState<ImageResolutionOption>('1K');
   const [count, setCount] = useState<number>(1);
-  const [modelId, setModelId] = useState<string>('gemini-3.1-flash-lite-image');
+  const [modelId, setModelId] = useState<string>('afh-creative');
   const [refImageBase64, setRefImageBase64] = useState<string | null>(null);
   const [refImageName, setRefImageName] = useState<string | null>(null);
   const [refMimeType, setRefMimeType] = useState<string>('image/png');
@@ -98,7 +113,11 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
-      setErrorMsg('حجم الصورة المرجعية يتجاوز الحد المسموح (10 ميجابايت).');
+      setErrorMsg(
+        isAr
+          ? 'حجم الصورة المرجعية يتجاوز الحد المسموح (10 ميجابايت).'
+          : 'Reference image exceeds the 10 MB limit.'
+      );
       return;
     }
     const reader = new FileReader();
@@ -129,7 +148,11 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
     try {
       for (let i = 0; i < totalToGenerate; i++) {
         if (totalToGenerate > 1) {
-          setStatusNotice(`جاري توليد الصورة ${i + 1} من ${totalToGenerate}...`);
+          setStatusNotice(
+            isAr
+              ? `جاري توليد الصورة ${i + 1} من ${totalToGenerate}...`
+              : `Generating image ${i + 1} of ${totalToGenerate}...`
+          );
         }
         const res = await fetch('/api/generate-image', {
           method: 'POST',
@@ -148,11 +171,24 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
         });
         const data = await safeParseJsonResponse<{
           images?: Array<{ dataUrl: string; mimeType: string }>;
+          code?: string;
           error?: string;
         }>(res);
 
         if (!res.ok || !data.images?.length) {
-          throw new Error(data.error || 'تعذر توليد الصورة عبر نموذج الذكاء الاصطناعي.');
+          if (data.code === 'PAID_KEY_REQUIRED') {
+            setLocalBlockedReason('paid_key_required');
+            onRefreshCapabilities?.();
+          } else if (data.code === 'PROVIDER_UNCONFIGURED') {
+            setLocalBlockedReason('unconfigured');
+            onRefreshCapabilities?.();
+          }
+          throw new Error(
+            data.error ||
+              (isAr
+                ? 'تعذر توليد الصورة عبر نموذج AFH AI.'
+                : 'Failed to generate image via AFH AI.')
+          );
         }
 
         const now = new Date().toISOString();
@@ -173,14 +209,28 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
         completedCount += created.length;
       }
 
-      setStatusNotice(`تم توليد ${completedCount} صورة بنجاح.`);
+      setStatusNotice(
+        isAr
+          ? `تم توليد ${completedCount} صورة بنجاح.`
+          : `Generated ${completedCount} image(s) successfully.`
+      );
     } catch (err) {
       if (completedCount > 0) {
-        setStatusNotice(`تم حفظ ${completedCount} صورة في المعرض.`);
+        setStatusNotice(
+          isAr
+            ? `تم حفظ ${completedCount} صورة في المعرض.`
+            : `Saved ${completedCount} image(s) to gallery.`
+        );
       } else {
         setStatusNotice(null);
       }
-      setErrorMsg(err instanceof Error ? err.message : 'فشل توليد الصورة.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'فشل توليد الصورة.'
+            : 'Image generation failed.'
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -200,7 +250,11 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
       setCopiedId(img.id);
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      setErrorMsg('تعذر نسخ الصورة في هذا المتصفح؛ استخدم زر التحميل المباشر.');
+      setErrorMsg(
+        isAr
+          ? 'تعذر نسخ الصورة في هذا المتصفح؛ استخدم زر التحميل المباشر.'
+          : 'Could not copy image directly; please use the download button.'
+      );
     }
   };
 
@@ -214,90 +268,140 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
   return (
     <section
       data-testid="image-generator-workspace"
-      aria-label="إنشاء الصور بالذكاء الاصطناعي"
-      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F6F8FA] dark:bg-[#0B1120]"
+      aria-label={isAr ? 'إنشاء الصور بالذكاء الاصطناعي' : 'AFH AI Image Studio'}
+      className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F5F8FF] dark:bg-[#080D19]"
     >
       {/* Controls Panel */}
-      <aside className="w-full lg:w-[370px] xl:w-[400px] shrink-0 bg-white dark:bg-[#0F1B2E] border-b lg:border-b-0 lg:border-e border-[#CBD5E1] dark:border-slate-800 overflow-y-auto p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0] dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-[#13879A]/15 text-[#13879A] flex items-center justify-center shrink-0">
+      <aside className="w-full lg:w-[370px] xl:w-[400px] shrink-0 bg-white dark:bg-[#101A30] border-b lg:border-b-0 lg:border-e border-slate-200 dark:border-slate-800 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#00D5FF]/15 text-[#1677FF] dark:text-[#00D5FF] flex items-center justify-center shrink-0">
               <ImageIcon className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-sm font-extrabold text-[#2A3890] dark:text-white">
-                إنشاء الصور بالذكاء الاصطناعي
+              <h1 className="text-sm font-extrabold text-[#080D19] dark:text-[#F5F8FF]">
+                {isAr ? 'استوديو الصور — AFH AI' : 'AFH AI Image Studio'}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                حوّل أوامرك النصية أو صورك المرجعية إلى صور احترافية عالية الدقة
+                {isAr
+                  ? 'حوّل أوامرك النصية أو صورك المرجعية إلى صور احترافية'
+                  : 'Turn text prompts or reference visuals into studio assets'}
               </p>
             </div>
           </div>
         </div>
 
+        {effectiveUnavailableReason && (
+          <div
+            role="status"
+            data-testid="image-unavailable-banner"
+            className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 space-y-1.5"
+          >
+            <p className="font-extrabold">
+              {effectiveUnavailableReason === 'paid_key_required'
+                ? isAr
+                  ? 'غير متاح على الباقة المجانية'
+                  : 'Unavailable on Free Tier'
+                : isAr
+                  ? 'بانتظار تهيئة الخادم'
+                  : 'Server Configuration Needed'}
+            </p>
+            <p className="leading-relaxed opacity-90">
+              {effectiveUnavailableReason === 'paid_key_required'
+                ? isAr
+                  ? 'خدمة توليد الصور تتطلب مفتاح API مفعّل عليه الفوترة (الحد المجاني الحالي = 0). تم إيقاف الطلبات تلقائياً التزاماً بسياسة التكلفة الصفرية.'
+                  : 'Image generation requires a billing-enabled API key (current Free Tier quota = 0). Disabled automatically to prevent failed billing requests.'
+                : isAr
+                  ? 'لم يتم ضبط مفتاح خدمة الصور على الخادم بعد. يمكنك ضبطه في Settings > Secrets.'
+                  : 'Image generation API key is not configured on the server yet.'}
+            </p>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            runGeneration();
+            if (!effectiveUnavailableReason) {
+              runGeneration();
+            }
           }}
           className="space-y-3.5"
         >
           <div className="space-y-1">
-            <label htmlFor="img-prompt-input" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
-              وصف الصورة المطلوبة (Prompt)
+            <label
+              htmlFor="img-prompt-input"
+              className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]"
+            >
+              {isAr ? 'وصف الصورة المطلوبة (Prompt)' : 'Image Prompt'}
             </label>
             <textarea
               id="img-prompt-input"
               rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="مثال: روبوت تقني أنيق داخل مكتب مستقبلي بإضاءة نيلية وتركواز..."
-              className="w-full rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none resize-none"
+              placeholder={
+                isAr
+                  ? 'مثال: تصميم معماري مستقبلي بإضاءة زرقاء وسيان مع تفاصيل دقيقة...'
+                  : 'e.g., Minimalist futuristic architecture bathed in electric blue and cyan light...'
+              }
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-3 py-2 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none resize-none"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="img-negative-input" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
-              عناصر مستبعدة (Negative Prompt — اختياري)
+            <label
+              htmlFor="img-negative-input"
+              className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]"
+            >
+              {isAr ? 'عناصر مستبعدة (اختياري)' : 'Negative Prompt (Optional)'}
             </label>
             <input
               id="img-negative-input"
               type="text"
               value={negativePrompt}
               onChange={(e) => setNegativePrompt(e.target.value)}
-              placeholder="مثال: نص مشوّه، ضبابية، إضاءة باهتة..."
-              className="w-full rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none"
+              placeholder={
+                isAr ? 'مثال: نص مشوّه، ضبابية، إضاءة باهتة...' : 'e.g., blurry, watermark, distorted...'
+              }
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-3 py-2 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label htmlFor="img-model-select" className="block text-xs font-bold text-[#2A3890] dark:text-sky-300">
-                نموذج التوليد
+              <label
+                htmlFor="img-model-select"
+                className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]"
+              >
+                {isAr ? 'نموذج التوليد' : 'AFH Model'}
               </label>
               <select
                 id="img-model-select"
                 value={modelId}
                 onChange={(e) => setModelId(e.target.value)}
-                className="w-full rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs text-[#2D3748] dark:text-slate-100 focus:border-[#13879A] focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-2.5 py-2 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none"
               >
-                <option value="gemini-3.1-flash-lite-image">AFH AI Image (سريع)</option>
+                <option value="afh-creative">AFH Creative</option>
+                <option value="afh-vision">AFH Vision</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="img-style-select" className="block text-xs font-bold text-[#2A3890]">
-                الأسلوب البصري
+              <label
+                htmlFor="img-style-select"
+                className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]"
+              >
+                {isAr ? 'الأسلوب البصري' : 'Visual Style'}
               </label>
               <select
                 id="img-style-select"
                 value={style}
                 onChange={(e) => setStyle(e.target.value as ImageStylePreset)}
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-2.5 py-2 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none"
               >
                 {STYLE_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
-                    {opt.label}
+                    {isAr ? opt.labelAr : opt.labelEn}
                   </option>
                 ))}
               </select>
@@ -305,7 +409,9 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
           </div>
 
           <div className="space-y-1">
-            <span className="block text-xs font-bold text-[#2A3890]">نسبة الأبعاد</span>
+            <span className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]">
+              {isAr ? 'نسبة الأبعاد' : 'Aspect Ratio'}
+            </span>
             <div className="grid grid-cols-3 gap-1.5">
               {ASPECT_OPTIONS.map((opt) => (
                 <button
@@ -314,11 +420,11 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
                   onClick={() => setAspectRatio(opt.id)}
                   className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
                     aspectRatio === opt.id
-                      ? 'border-[#FF6F61] bg-[#2A3890]/10 text-[#2A3890]'
-                      : 'border-[#CBD5E1] bg-white text-[#2D3748] hover:bg-[#F6F8FA]'
+                      ? 'border-[#00D5FF] bg-[#1677FF]/12 text-[#1677FF] dark:text-[#00D5FF]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#080D19] text-[#080D19] dark:text-slate-200 hover:border-[#00D5FF]/60'
                   }`}
                 >
-                  <span dir="ltr">{opt.label}</span>
+                  <span dir="ltr">{isAr ? opt.labelAr : opt.labelEn}</span>
                 </button>
               ))}
             </div>
@@ -326,7 +432,9 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <span className="block text-xs font-bold text-[#2A3890]">الدقة</span>
+              <span className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]">
+                {isAr ? 'الدقة' : 'Resolution'}
+              </span>
               <div className="grid grid-cols-3 gap-1">
                 {RESOLUTION_OPTIONS.map((resOpt) => (
                   <button
@@ -336,8 +444,8 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
                     dir="ltr"
                     className={`py-1.5 rounded-lg border text-xs font-mono-tabular font-semibold cursor-pointer ${
                       resolution === resOpt
-                        ? 'border-[#FF6F61] bg-[#2A3890]/10 text-[#2A3890]'
-                        : 'border-[#CBD5E1] bg-white text-[#2D3748]'
+                        ? 'border-[#00D5FF] bg-[#1677FF]/12 text-[#1677FF] dark:text-[#00D5FF]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#080D19] text-[#080D19] dark:text-slate-200'
                     }`}
                   >
                     {resOpt}
@@ -347,19 +455,22 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="img-count-select" className="block text-xs font-bold text-[#2A3890]">
-                عدد الصور
+              <label
+                htmlFor="img-count-select"
+                className="block text-xs font-bold text-[#080D19] dark:text-[#00D5FF]"
+              >
+                {isAr ? 'عدد الصور' : 'Count'}
               </label>
               <select
                 id="img-count-select"
                 value={count}
                 onChange={(e) => setCount(Number(e.target.value))}
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-2.5 py-1.5 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none"
               >
-                <option value={1}>1 صورة</option>
-                <option value={2}>2 صورتان</option>
-                <option value={3}>3 صور</option>
-                <option value={4}>4 صور</option>
+                <option value={1}>{isAr ? '1 صورة' : '1 Image'}</option>
+                <option value={2}>{isAr ? '2 صورتان' : '2 Images'}</option>
+                <option value={3}>{isAr ? '3 صور' : '3 Images'}</option>
+                <option value={4}>{isAr ? '4 صور' : '4 Images'}</option>
               </select>
             </div>
           </div>
@@ -377,10 +488,16 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-[#CBD5E1] hover:border-[#FF6F61] text-xs font-semibold text-[#2A3890] cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#00D5FF] text-xs font-semibold text-[#1677FF] dark:text-[#00D5FF] cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-[#FF6F61]" />
-                <span>{refImageName ? `مرجع: ${refImageName}` : 'صورة مرجعية (اختياري)'}</span>
+                <Upload className="w-3.5 h-3.5 text-[#00E6C7]" />
+                <span>
+                  {refImageName
+                    ? `${isAr ? 'مرجع:' : 'Ref:'} ${refImageName}`
+                    : isAr
+                      ? 'صورة مرجعية (اختياري)'
+                      : 'Reference Image (Optional)'}
+                </span>
               </button>
               {refImageBase64 && (
                 <button
@@ -389,8 +506,8 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
                     setRefImageBase64(null);
                     setRefImageName(null);
                   }}
-                  aria-label="إزالة الصورة المرجعية"
-                  className="p-2 rounded-lg border border-[#CBD5E1] text-red-600 hover:bg-red-50 cursor-pointer"
+                  aria-label={isAr ? 'إزالة الصورة المرجعية' : 'Remove reference image'}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -400,18 +517,18 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
 
           <button
             type="submit"
-            disabled={isGenerating || !prompt.trim()}
-            className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#2A3890] hover:bg-[#1F2B73] disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
+            disabled={isGenerating || !prompt.trim() || Boolean(effectiveUnavailableReason)}
+            className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1677FF] hover:bg-[#1677FF]/90 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer"
           >
             {isGenerating ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin text-[#FF6F61]" />
-                <span>جاري إنشاء الصور...</span>
+                <Loader2 className="w-4 h-4 animate-spin text-[#00D5FF]" />
+                <span>{isAr ? 'جاري إنشاء الصور...' : 'Generating images...'}</span>
               </>
             ) : (
               <>
-                <Wand2 className="w-4 h-4 text-[#FF6F61]" />
-                <span>توليد الصورة بالذكاء الاصطناعي</span>
+                <Wand2 className="w-4 h-4 text-[#00D5FF]" />
+                <span>{isAr ? 'توليد الصورة الآن' : 'Generate Image'}</span>
               </>
             )}
           </button>
@@ -419,14 +536,14 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
           {errorMsg && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed"
+              className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 leading-relaxed"
             >
               {errorMsg}
             </div>
           )}
 
           {statusNotice && !errorMsg && (
-            <div className="p-2.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs text-emerald-800 font-semibold">
+            <div className="p-2.5 rounded-xl bg-[#00E6C7]/12 border border-[#00E6C7]/35 text-xs text-emerald-800 dark:text-[#00E6C7] font-semibold">
               {statusNotice}
             </div>
           )}
@@ -435,28 +552,33 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
 
       {/* Gallery Canvas Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-        <div className="px-4 sm:px-6 py-3 bg-white dark:bg-[#0F1B2E] border-b border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-6 py-3 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#13879A]" />
-            <span className="text-xs font-bold text-[#2A3890] dark:text-white">
-              معرض الصور المُنشأة ({filteredImages.length})
+            <Sparkles className="w-4 h-4 text-[#00D5FF]" />
+            <span className="text-xs font-bold text-[#080D19] dark:text-[#F5F8FF]">
+              {isAr
+                ? `معرض الصور المُنشأة (${filteredImages.length})`
+                : `Generated Gallery (${filteredImages.length})`}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <label htmlFor="img-gallery-filter" className="text-[11px] text-slate-500 dark:text-slate-400">
-              تصفية حسب النمط:
+            <label
+              htmlFor="img-gallery-filter"
+              className="text-[11px] text-slate-500 dark:text-slate-400"
+            >
+              {isAr ? 'تصفية:' : 'Filter:'}
             </label>
             <select
               id="img-gallery-filter"
               value={filterStyle}
               onChange={(e) => setFilterStyle(e.target.value)}
-              className="rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-2.5 py-1 text-xs text-[#2D3748] dark:text-slate-200 focus:border-[#13879A] focus:outline-none"
+              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#101A30] px-2.5 py-1 text-xs text-[#080D19] dark:text-[#F5F8FF] focus:border-[#00D5FF] focus:outline-none"
             >
-              <option value="all">الكل ({images.length})</option>
+              <option value="all">{isAr ? `الكل (${images.length})` : `All (${images.length})`}</option>
               {STYLE_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
-                  {opt.label}
+                  {isAr ? opt.labelAr : opt.labelEn}
                 </option>
               ))}
             </select>
@@ -466,134 +588,146 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {filteredImages.length === 0 ? (
             <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3">
-              <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#162033] border border-[#CBD5E1] dark:border-slate-700 flex items-center justify-center text-[#13879A] shadow-2xs">
+              <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#101A30] border border-slate-200 dark:border-slate-800 flex items-center justify-center text-[#00D5FF] shadow-2xs">
                 <ImageIcon className="w-7 h-7" />
               </div>
-              <h2 className="text-base font-extrabold text-[#2A3890] dark:text-white">
-                لا توجد صور مُنشأة بعد
+              <h2 className="text-base font-extrabold text-[#080D19] dark:text-[#F5F8FF]">
+                {isAr ? 'لا توجد صور مُنشأة بعد' : 'No Generated Images Yet'}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                أدخل وصفاً واضحاً في لوحة الإنشاء واختر الأسلوب والمقاس والدقة، ثم اضغط توليد
-                لبناء صورك وحفظها أو استخدامها مباشرة داخل مشاهد الفيديو.
+                {isAr
+                  ? 'أدخل وصفاً واضحاً في لوحة الإنشاء واختر الأسلوب والمقاس والدقة، ثم اضغط توليد لبناء صورك أو استخدامها في مشاهد الفيديو.'
+                  : 'Enter a descriptive prompt, choose style and aspect ratio, and generate images directly or send them to video scenes.'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              {filteredImages.map((img) => (
-                <article
-                  key={img.id}
-                  className="bg-white dark:bg-[#162033] rounded-2xl border border-[#CBD5E1] dark:border-slate-700 overflow-hidden shadow-2xs flex flex-col"
-                >
-                  <div className="relative aspect-square bg-[#EDF2F7] overflow-hidden group">
-                    <img
-                      src={img.dataUrl}
-                      alt={img.prompt}
-                      className="w-full h-full object-contain"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPreviewItem(img)}
-                      aria-label="عرض بالحجم الكامل"
-                      className="absolute top-2.5 left-2.5 p-2 rounded-lg bg-slate-900/70 text-white opacity-90 hover:opacity-100 cursor-pointer"
-                    >
-                      <Maximize2 className="w-4 h-4" />
-                    </button>
-                  </div>
+              {filteredImages.map((img) => {
+                const styleMeta = STYLE_OPTIONS.find((s) => s.id === img.style);
+                return (
+                  <article
+                    key={img.id}
+                    className="bg-white dark:bg-[#101A30] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs flex flex-col"
+                  >
+                    <div className="relative aspect-square bg-slate-100 dark:bg-[#080D19] overflow-hidden group">
+                      <img
+                        src={img.dataUrl}
+                        alt={img.prompt}
+                        className="w-full h-full object-contain"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPreviewItem(img)}
+                        aria-label={isAr ? 'عرض بالحجم الكامل' : 'Full View'}
+                        className="absolute top-2.5 left-2.5 p-2 rounded-lg bg-[#080D19]/75 text-white opacity-90 hover:opacity-100 cursor-pointer"
+                      >
+                        <Maximize2 className="w-4 h-4" />
+                      </button>
+                    </div>
 
-                  <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-                    <div className="space-y-1">
-                      <p className="text-xs font-bold text-[#2A3890] line-clamp-2">{img.prompt}</p>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 font-mono-tabular">
-                        <span dir="ltr">{img.aspectRatio}</span>
-                        <span>·</span>
-                        <span dir="ltr">{img.resolution}</span>
-                        <span>·</span>
-                        <span>{STYLE_OPTIONS.find((s) => s.id === img.style)?.label || img.style}</span>
+                    <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-[#080D19] dark:text-[#F5F8FF] line-clamp-2">
+                          {img.prompt}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+                          <span dir="ltr">{img.aspectRatio}</span>
+                          <span>·</span>
+                          <span dir="ltr">{img.resolution}</span>
+                          <span>·</span>
+                          <span>
+                            {styleMeta ? (isAr ? styleMeta.labelAr : styleMeta.labelEn) : img.style}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadImage(img)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#00D5FF] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#00D5FF]" />
+                          <span>{isAr ? 'تنزيل' : 'Download'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyImage(img)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#00D5FF] text-[11px] font-semibold cursor-pointer"
+                        >
+                          {copiedId === img.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#00E6C7]" />
+                              <span>{isAr ? 'تم النسخ' : 'Copied'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5 text-[#1677FF] dark:text-[#00D5FF]" />
+                              <span>{isAr ? 'نسخ' : 'Copy'}</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrompt(img.prompt);
+                            runGeneration(img.prompt);
+                          }}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#00D5FF] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-[#1677FF] dark:text-[#00D5FF]" />
+                          <span>{isAr ? 'إعادة توليد' : 'Regenerate'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPrompt(img.prompt)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#00D5FF] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Wand2 className="w-3.5 h-3.5 text-[#875BFF]" />
+                          <span>{isAr ? 'تعديل الوصف' : 'Edit Prompt'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onUseAsVideoScene(img)}
+                          className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#1677FF] hover:bg-[#1677FF]/90 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Film className="w-3.5 h-3.5 text-[#00D5FF]" />
+                          <span>{isAr ? 'استخدام كمشهد في الفيديو' : 'Use as Video Scene'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSaveToProject(img);
+                            setStatusNotice(
+                              isAr
+                                ? 'تم حفظ الصورة ضمن أصول المشروع الحالي.'
+                                : 'Saved image to current project assets.'
+                            );
+                          }}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-[#080D19] hover:bg-slate-200 dark:hover:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5 text-[#00E6C7]" />
+                          <span>{isAr ? 'حفظ بالمشروع' : 'Save Asset'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onDeleteImage(img.id)}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-red-200 dark:border-red-900/60 hover:bg-red-50 dark:hover:bg-red-950/30 text-[11px] font-semibold text-red-600 dark:text-red-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'حذف' : 'Delete'}</span>
+                        </button>
                       </div>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#E2E8F0]">
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadImage(img)}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-[#CBD5E1] hover:border-[#FF6F61] text-[11px] font-semibold text-[#2A3890] cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#FF6F61]" />
-                        <span>تنزيل</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopyImage(img)}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-[#CBD5E1] hover:border-[#FF6F61] text-[11px] font-semibold text-[#2A3890] cursor-pointer"
-                      >
-                        {copiedId === img.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                            <span>تم النسخ</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 text-[#2A3890]" />
-                            <span>نسخ</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPrompt(img.prompt);
-                          runGeneration(img.prompt);
-                        }}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-[#CBD5E1] hover:border-[#FF6F61] text-[11px] font-semibold text-[#2D3748] cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-[#2A3890]" />
-                        <span>إعادة توليد</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPrompt(img.prompt)}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-[#CBD5E1] hover:border-[#FF6F61] text-[11px] font-semibold text-[#2D3748] cursor-pointer"
-                      >
-                        <Wand2 className="w-3.5 h-3.5 text-[#FF6F61]" />
-                        <span>تعديل الوصف</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onUseAsVideoScene(img)}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2A3890] hover:bg-[#1F2B73] text-white text-xs font-bold cursor-pointer"
-                      >
-                        <Film className="w-3.5 h-3.5 text-[#FF6F61]" />
-                        <span>استخدام كمشهد في الفيديو</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSaveToProject(img);
-                          setStatusNotice('تم حفظ الصورة ضمن أصول المشروع الحالي.');
-                        }}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#EDF2F7] hover:bg-[#E2E4F0] text-[11px] font-semibold text-[#2A3890] cursor-pointer"
-                      >
-                        <FolderPlus className="w-3.5 h-3.5 text-[#10B981]" />
-                        <span>حفظ بالمشروع</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onDeleteImage(img.id)}
-                        className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border border-red-200 hover:bg-red-50 text-[11px] font-semibold text-red-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>حذف</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
@@ -604,22 +738,24 @@ export const ImageGeneratorWorkspace: React.FC<ImageGeneratorWorkspaceProps> = (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="معاينة الصورة بالحجم الكامل"
-          className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
+          aria-label={isAr ? 'معاينة الصورة بالحجم الكامل' : 'Full Image Preview'}
+          className="fixed inset-0 z-50 bg-[#080D19]/85 flex items-center justify-center p-4"
         >
-          <div className="relative max-w-4xl w-full bg-white rounded-2xl border border-[#CBD5E1] overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-[#2A3890] truncate">{previewItem.prompt}</p>
+          <div className="relative max-w-4xl w-full bg-white dark:bg-[#101A30] rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[#080D19] dark:text-[#F5F8FF] truncate">
+                {previewItem.prompt}
+              </p>
               <button
                 type="button"
                 onClick={() => setPreviewItem(null)}
-                aria-label="إغلاق المعاينة"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-[#2A3890] cursor-pointer"
+                aria-label={isAr ? 'إغلاق المعاينة' : 'Close Preview'}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-[#1677FF] dark:text-slate-400 dark:hover:text-[#00D5FF] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="bg-[#0F172A] flex items-center justify-center max-h-[75vh] overflow-hidden">
+            <div className="bg-[#080D19] flex items-center justify-center max-h-[75vh] overflow-hidden">
               <img
                 src={previewItem.dataUrl}
                 alt={previewItem.prompt}

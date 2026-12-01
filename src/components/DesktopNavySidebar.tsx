@@ -1,28 +1,33 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Brain,
   Check,
   ChevronDown,
   ChevronLeft,
-  Clapperboard,
   Clock,
   Download,
   Edit3,
   FolderKanban,
   History,
+  Home,
   Image as ImageIcon,
   Layers,
+  MessageSquare,
   MessageSquarePlus,
   Pin,
   PinOff,
   Search,
   Settings,
+  Shield,
   Trash2,
   Video,
 } from 'lucide-react';
-import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_LOGO_PATH } from '../data/presets';
+import { TRANSLATIONS, type UILanguage } from '../i18n/translations';
 import type { ChatSession, WorkspaceSection } from '../types/studio';
+import { AFHLogo } from './AFHLogo';
 
 interface DesktopNavySidebarProps {
+  language: UILanguage;
   workspaceView: WorkspaceSection;
   onChangeWorkspaceView: (view: WorkspaceSection) => void;
   sessions: ChatSession[];
@@ -33,14 +38,16 @@ interface DesktopNavySidebarProps {
   onTogglePinSession: (id: string) => void;
   onRenameSession: (id: string, title: string) => void;
   sceneCount: number;
+  isAdmin: boolean;
   onOpenStoryboard: () => void;
   onOpenCloudProjects: () => void;
+  onOpenProjectsMemory?: () => void;
   onOpenExport: () => void;
   onOpenSettings: () => void;
-  brandLogoDataUrl?: string;
 }
 
 export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
+  language,
   workspaceView,
   onChangeWorkspaceView,
   sessions,
@@ -51,35 +58,41 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
   onTogglePinSession,
   onRenameSession,
   sceneCount,
+  isAdmin,
   onOpenStoryboard,
   onOpenCloudProjects,
+  onOpenProjectsMemory,
   onOpenExport,
   onOpenSettings,
-  brandLogoDataUrl,
 }) => {
-  const [logoSrc, setLogoSrc] = useState(brandLogoDataUrl || OFFICIAL_AFH_LOGO_PATH);
   const [historyOpen, setHistoryOpen] = useState(true);
+  const [onlyPinned, setOnlyPinned] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const effectiveLogo = brandLogoDataUrl || logoSrc;
+  const isAr = language === 'ar';
+  const copy = TRANSLATIONS[language];
 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = q
-      ? sessions.filter(
-          (s) =>
-            s.title.toLowerCase().includes(q) ||
-            s.messages.some((m) => m.content.toLowerCase().includes(q))
-        )
-      : sessions;
+    const list = sessions.filter((s) => {
+      if (onlyPinned && !s.isPinned) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.messages.some((m) => m.content.toLowerCase().includes(q))
+      );
+    });
     return [...list].sort((a, b) => {
       if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
-      return new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime();
+      return (
+        new Date(b.updatedAt || b.createdAt).getTime() -
+        new Date(a.updatedAt || a.createdAt).getTime()
+      );
     });
-  }, [sessions, searchQuery]);
+  }, [sessions, searchQuery, onlyPinned]);
 
   const navItems: Array<{
     id: string;
@@ -90,122 +103,137 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
     onClick: () => void;
   }> = [
     {
-      id: 'scenes',
-      label: 'المشاهد',
-      icon: Layers,
-      active: false,
-      badge: sceneCount > 0 ? String(sceneCount) : undefined,
-      onClick: onOpenStoryboard,
+      id: 'home',
+      label: copy.nav.home,
+      icon: Home,
+      active: workspaceView === 'home',
+      onClick: () => onChangeWorkspaceView('home'),
+    },
+    {
+      id: 'chat',
+      label: copy.nav.chat,
+      icon: MessageSquare,
+      active: workspaceView === 'chat',
+      onClick: () => onChangeWorkspaceView('chat'),
     },
     {
       id: 'images',
-      label: 'الصور',
+      label: copy.nav.images,
       icon: ImageIcon,
       active: workspaceView === 'images',
       onClick: () => onChangeWorkspaceView('images'),
     },
     {
       id: 'video',
-      label: 'الفيديو',
+      label: copy.nav.video,
       icon: Video,
       active: workspaceView === 'production',
       badge: sceneCount > 0 ? String(sceneCount) : undefined,
       onClick: () => onChangeWorkspaceView('production'),
     },
     {
+      id: 'scenes',
+      label: isAr ? 'مخطط المشاهد' : 'Storyboard',
+      icon: Layers,
+      active: false,
+      onClick: onOpenStoryboard,
+    },
+    {
       id: 'projects',
-      label: 'المشاريع',
+      label: isAr ? 'المشاريع' : 'Projects',
       icon: FolderKanban,
       active: false,
       onClick: onOpenCloudProjects,
     },
+    ...(onOpenProjectsMemory
+      ? [
+          {
+            id: 'memory',
+            label: isAr ? 'المشاريع الذكية والذاكرة' : 'AI Projects & Memory',
+            icon: Brain,
+            active: false,
+            onClick: onOpenProjectsMemory,
+          },
+        ]
+      : []),
     {
       id: 'export',
-      label: 'التصدير',
+      label: isAr ? 'تصدير الفيديو' : 'Export',
       icon: Download,
       active: false,
       onClick: onOpenExport,
     },
+    ...(isAdmin
+      ? [
+          {
+            id: 'admin',
+            label: copy.nav.admin,
+            icon: Shield,
+            active: workspaceView === 'admin',
+            onClick: () => onChangeWorkspaceView('admin'),
+          },
+        ]
+      : []),
   ];
 
   return (
     <aside
       data-testid="desktop-navy-sidebar"
-      aria-label="الشريط الجانبي الرئيسي لـ AFH AI"
-      style={{ backgroundColor: 'var(--afh-navy)' }}
-      className="w-[264px] shrink-0 text-white flex flex-col min-h-0 border-e border-white/10 select-none"
+      aria-label={isAr ? 'الشريط الجانبي الرئيسي لـ AFH AI' : 'AFH AI Navigation Sidebar'}
+      className="w-[264px] shrink-0 bg-[#080D19] text-[#F5F8FF] flex flex-col min-h-0 border-e border-slate-800/90 select-none"
     >
-      {/* Preserved AFH AI Logo + Identity */}
-      <div className="px-4 py-3.5 border-b border-white/10 flex items-center gap-3 shrink-0">
-        <div className="w-16 h-11 rounded-xl bg-white p-0.5 border border-white/20 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
-          <img
-            src={effectiveLogo}
-            alt="AFH AI"
-            onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
-            className="w-full h-full object-contain"
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p dir="ltr" className="text-sm font-extrabold tracking-tight text-white text-right leading-tight">
-            AFH AI
-          </p>
-          <p className="text-[11px] font-semibold text-[#00BFB2] leading-tight mt-0.5">
-            منصة الذكاء الاصطناعي
-          </p>
-        </div>
+      {/* Official AFH AI SVG Logo */}
+      <div className="px-4 py-3.5 border-b border-slate-800/80 flex items-center justify-between shrink-0">
+        <button
+          type="button"
+          onClick={() => onChangeWorkspaceView('home')}
+          className="cursor-pointer text-start"
+        >
+          <AFHLogo variant="horizontal" size="md" tone="dark" subtitle={copy.slogan} />
+        </button>
       </div>
 
       {/* Primary Action: New Chat */}
-      <div className="p-3 border-b border-white/10 shrink-0">
+      <div className="p-3 border-b border-slate-800/80 shrink-0">
         <button
           type="button"
           onClick={onNewChat}
-          style={{
-            background: 'linear-gradient(135deg, var(--afh-blue), var(--afh-royal))',
-          }}
-          className="w-full min-h-[42px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 border border-white/15 hover:brightness-110 transition-all cursor-pointer shadow-xs"
+          className="w-full min-h-[42px] px-3 rounded-xl bg-[#1677FF] hover:bg-[#1677FF]/90 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
         >
-          <MessageSquarePlus className="w-4 h-4 text-[#00BFB2]" />
-          <span>محادثة جديدة</span>
+          <MessageSquarePlus className="w-4 h-4 text-[#00D5FF]" />
+          <span>{copy.chat.newChat}</span>
         </button>
       </div>
 
       {/* Workspace Navigation */}
-      <nav aria-label="أقسام المنصة" className="px-2.5 py-2.5 space-y-1 border-b border-white/10 shrink-0">
-        <button
-          type="button"
-          onClick={() => onChangeWorkspaceView('chat')}
-          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-            workspaceView === 'chat'
-              ? 'bg-white/15 text-white border border-white/15'
-              : 'text-slate-200 hover:bg-white/8 hover:text-white'
-          }`}
-        >
-          <span className="flex items-center gap-2.5">
-            <Clapperboard className="w-4 h-4 text-[#00BFB2]" />
-            <span>المحادثة الذكية</span>
-          </span>
-        </button>
-
+      <nav
+        aria-label={isAr ? 'أقسام المنصة' : 'Platform Sections'}
+        className="px-2.5 py-2.5 space-y-0.5 border-b border-slate-800/80 shrink-0"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
             <button
               key={item.id}
               type="button"
+              data-testid={`desktop-nav-${item.id}`}
               onClick={item.onClick}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 item.active
-                  ? 'bg-white/15 text-white border border-white/15'
-                  : 'text-slate-200 hover:bg-white/8 hover:text-white'
+                  ? 'bg-[#101A30] text-[#00D5FF] border border-[#00D5FF]/30'
+                  : 'text-slate-300 hover:bg-[#101A30]/70 hover:text-white'
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className={`w-4 h-4 shrink-0 ${item.active ? 'text-[#00BFB2]' : 'text-[#13879A]'}`} />
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    item.active ? 'text-[#00E6C7]' : 'text-[#1677FF]'
+                  }`}
+                />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.badge && (
-                <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/12 text-[#00BFB2]">
+                <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1677FF]/25 text-[#00D5FF]">
                   {item.badge}
                 </span>
               )}
@@ -214,20 +242,39 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
         })}
       </nav>
 
-      {/* Collapsible Chat History Section */}
+      {/* Collapsible Chat History + Favorites Filter */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setHistoryOpen((o) => !o)}
-          aria-expanded={historyOpen}
-          className="px-3.5 py-2.5 flex items-center justify-between text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer shrink-0"
-        >
-          <span className="flex items-center gap-1.5">
-            <History className="w-3.5 h-3.5 text-[#00BFB2]" />
-            <span>سجل المحادثات ({sessions.length})</span>
-          </span>
-          {historyOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
-        </button>
+        <div className="px-3.5 py-2.5 flex items-center justify-between text-[11px] font-bold text-slate-300 shrink-0">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((o) => !o)}
+            aria-expanded={historyOpen}
+            className="flex items-center gap-1.5 hover:text-white cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-[#00D5FF]" />
+            <span>
+              {isAr ? `السجل (${sessions.length})` : `History (${sessions.length})`}
+            </span>
+            {historyOpen ? (
+              <ChevronDown className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronLeft className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOnlyPinned((p) => !p)}
+            aria-pressed={onlyPinned}
+            title={isAr ? 'المفضلة / المثبتة فقط' : 'Pinned favorites only'}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+              onlyPinned ? 'bg-[#00E6C7]/20 text-[#00E6C7]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Pin className="w-3 h-3" />
+            <span>{isAr ? 'المفضلة' : 'Pinned'}</span>
+          </button>
+        </div>
 
         {historyOpen && (
           <div className="flex-1 min-h-0 flex flex-col px-2.5 pb-2 gap-2 overflow-hidden">
@@ -237,9 +284,9 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث في السجل..."
-                aria-label="بحث في سجل المحادثات"
-                className="w-full rounded-lg border border-white/15 bg-white/8 ps-8 pe-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 focus:border-[#00BFB2] focus:bg-white/12 focus:outline-none"
+                placeholder={copy.chat.searchPlaceholder}
+                aria-label={copy.chat.searchPlaceholder}
+                className="w-full rounded-lg border border-slate-800 bg-[#101A30] ps-8 pe-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 focus:border-[#00D5FF] focus:outline-none"
               />
             </div>
 
@@ -253,8 +300,8 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                     key={session.id}
                     className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
                       isActive
-                        ? 'bg-[#13879A]/25 text-white font-bold border border-[#00BFB2]/40'
-                        : 'text-slate-200 hover:bg-white/8'
+                        ? 'bg-[#1677FF]/20 text-white font-bold border border-[#00D5FF]/40'
+                        : 'text-slate-300 hover:bg-[#101A30]'
                     }`}
                   >
                     {isRenaming ? (
@@ -272,8 +319,8 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                             }
                           }}
                           autoFocus
-                          aria-label="تعديل عنوان المحادثة"
-                          className="flex-1 min-w-0 rounded border border-[#00BFB2] bg-[#0B2036] px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                          aria-label={isAr ? 'تعديل العنوان' : 'Rename conversation'}
+                          className="flex-1 min-w-0 rounded border border-[#00D5FF] bg-[#080D19] px-1.5 py-0.5 text-xs text-white focus:outline-none"
                         />
                         <button
                           type="button"
@@ -281,8 +328,8 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                             onRenameSession(session.id, renameDraft.trim() || session.title);
                             setRenamingId(null);
                           }}
-                          aria-label="حفظ العنوان"
-                          className="p-1 text-[#10B981] cursor-pointer"
+                          aria-label={isAr ? 'حفظ' : 'Save'}
+                          className="p-1 text-[#00E6C7] cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -298,20 +345,26 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                           }}
                           className="flex-1 text-start truncate flex items-center gap-1.5 min-w-0 cursor-pointer"
                         >
-                          {session.isTemporary && <Clock className="w-3 h-3 text-[#FF6F61] shrink-0" />}
-                          <span className="truncate">{session.title || 'محادثة جديدة'}</span>
+                          {session.isTemporary && (
+                            <Clock className="w-3 h-3 text-[#875BFF] shrink-0" />
+                          )}
+                          <span className="truncate">{session.title || copy.chat.newChat}</span>
                         </button>
 
                         <div className="flex items-center gap-0.5 shrink-0 opacity-70 group-hover:opacity-100">
                           <button
                             type="button"
                             onClick={() => onTogglePinSession(session.id)}
-                            aria-label={session.isPinned ? 'إلغاء التثبيت' : 'تثبيت'}
+                            aria-label={session.isPinned ? 'Unpin' : 'Pin'}
                             className={`p-1 rounded cursor-pointer ${
-                              session.isPinned ? 'text-[#00BFB2]' : 'text-slate-300 hover:text-white'
+                              session.isPinned ? 'text-[#00E6C7]' : 'text-slate-400 hover:text-white'
                             }`}
                           >
-                            {session.isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+                            {session.isPinned ? (
+                              <PinOff className="w-3 h-3" />
+                            ) : (
+                              <Pin className="w-3 h-3" />
+                            )}
                           </button>
                           <button
                             type="button"
@@ -319,8 +372,8 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                               setRenamingId(session.id);
                               setRenameDraft(session.title || '');
                             }}
-                            aria-label="إعادة تسمية"
-                            className="p-1 rounded text-slate-300 hover:text-white cursor-pointer"
+                            aria-label={isAr ? 'إعادة تسمية' : 'Rename'}
+                            className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
                           >
                             <Edit3 className="w-3 h-3" />
                           </button>
@@ -333,14 +386,14 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
                               }}
                               className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px] font-bold cursor-pointer"
                             >
-                              حذف
+                              {isAr ? 'حذف' : 'Delete'}
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(session.id)}
-                              aria-label="حذف المحادثة"
-                              className="p-1 rounded text-slate-300 hover:text-[#FF6F61] cursor-pointer"
+                              aria-label={isAr ? 'حذف' : 'Delete'}
+                              className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -353,7 +406,9 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
               })}
 
               {filteredSessions.length === 0 && (
-                <p className="text-center text-[11px] text-slate-400 py-4">لا توجد محادثات مطابقة</p>
+                <p className="text-center text-[11px] text-slate-400 py-4">
+                  {copy.chat.noHistoryMatch}
+                </p>
               )}
             </div>
           </div>
@@ -361,14 +416,15 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
       </div>
 
       {/* Bottom Pinned Settings */}
-      <div className="p-3 border-t border-white/10 shrink-0">
+      <div className="p-3 border-t border-slate-800/80 shrink-0">
         <button
           type="button"
+          data-testid="desktop-nav-settings"
           onClick={onOpenSettings}
-          className="w-full min-h-[40px] px-3 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 text-xs font-bold text-white flex items-center gap-2.5 transition-colors cursor-pointer"
+          className="w-full min-h-[40px] px-3 rounded-xl bg-[#101A30] hover:bg-[#101A30]/80 border border-slate-800 text-xs font-bold text-[#F5F8FF] flex items-center gap-2.5 transition-colors cursor-pointer"
         >
-          <Settings className="w-4 h-4 text-[#00BFB2]" />
-          <span>الإعدادات والهوية</span>
+          <Settings className="w-4 h-4 text-[#00D5FF]" />
+          <span>{isAr ? 'الإعدادات والتخصيص' : 'Settings & Identity'}</span>
         </button>
       </div>
     </aside>

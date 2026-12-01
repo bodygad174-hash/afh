@@ -1157,6 +1157,9 @@ function renderSceneLayer(
   let activePenTip: { tipX: number; tipY: number } | null = null;
 
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, topY + 2, w, Math.max(40, bottomLineY - topY - 4));
+  ctx.clip();
   applyTransitionTransform(ctx, w, h, stageTop, stageBottom, transition, enterProgress, exitFade);
 
   if (yMap.logoOrIcon !== undefined) {
@@ -1519,10 +1522,18 @@ export function renderWhiteboardFrame(
   const { entry, localTimeSec } = active;
   const sceneTransition = entry.scene.transition ?? brand.defaultTransition ?? 'fade';
 
-  // Cross-transition: gently fade out the previous scene underneath while incoming scene enters
+  // Cross-transition: animate outgoing scene cleanly underneath while incoming scene enters
   if (entry.sceneIndex > 0 && activePhases.enterProgress < 1 && sceneTransition !== 'none') {
     const prevEntry = entries[entry.sceneIndex - 1];
     const prevDur = prevEntry.endSec - prevEntry.startSec;
+    const outgoingTransition: TransitionType =
+      sceneTransition === 'wipe'
+        ? 'none'
+        : sceneTransition === 'zoom-in'
+          ? 'zoom-out'
+          : sceneTransition === 'zoom-out'
+            ? 'zoom-in'
+            : sceneTransition;
     renderSceneLayer(
       ctx,
       w,
@@ -1539,9 +1550,9 @@ export function renderWhiteboardFrame(
       {
         showPen: false,
         transitionOverride: {
-          transition: 'fade',
+          transition: outgoingTransition,
           enterProgress: 1,
-          exitFade: activePhases.enterProgress,
+          exitFade: sceneTransition === 'wipe' ? 0 : activePhases.enterProgress,
         },
       }
     );

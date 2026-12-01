@@ -29,7 +29,7 @@ function renderInlineSegments(segments: InlineSegment[]) {
   return segments.map((seg, idx) => {
     if (seg.type === 'bold') {
       return (
-        <strong key={idx} className="font-bold text-[#2A3890]">
+        <strong key={idx} className="font-bold text-[#080D19] dark:text-[#F5F8FF]">
           {seg.text}
         </strong>
       );
@@ -39,7 +39,7 @@ function renderInlineSegments(segments: InlineSegment[]) {
         <code
           key={idx}
           dir="ltr"
-          className="inline-block rounded bg-[#EDF2F7] border border-[#CBD5E1] px-1.5 py-0.5 text-[12px] font-mono-tabular text-[#2A3890]"
+          className="inline-block rounded bg-slate-100 dark:bg-[#080D19] border border-slate-300 dark:border-slate-700 px-1.5 py-0.5 text-[12px] font-mono-tabular text-[#1677FF] dark:text-[#00D5FF]"
         >
           {seg.text}
         </code>
@@ -50,7 +50,7 @@ function renderInlineSegments(segments: InlineSegment[]) {
         <span
           key={idx}
           dir="ltr"
-          className="inline-block rounded bg-[#F6F8FA] border border-[#E2E8F0] px-1.5 py-0.5 text-[12px] font-mono-tabular text-[#2A3890]"
+          className="inline-block rounded bg-slate-50 dark:bg-[#080D19] border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 text-[12px] font-mono-tabular text-[#1677FF] dark:text-[#00E6C7]"
         >
           {seg.text}
         </span>
@@ -63,7 +63,7 @@ function renderInlineSegments(segments: InlineSegment[]) {
           href={seg.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[#2A3890] underline decoration-[#FF6F61] underline-offset-2 hover:text-[#FF6F61]"
+          className="text-[#1677FF] dark:text-[#00D5FF] underline decoration-[#00E6C7] underline-offset-2 hover:brightness-110"
         >
           {seg.label}
         </a>
@@ -89,10 +89,10 @@ const CodeBlockView: React.FC<{ language: string; code: string }> = ({ language,
   return (
     <div
       dir="ltr"
-      className="my-2 rounded-xl overflow-hidden border border-[#2D3748] bg-[#1A202C] text-slate-100 text-left"
+      className="my-2 rounded-xl overflow-hidden border border-slate-700/80 bg-[#080D19] text-slate-100 text-left"
     >
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#2D3748] border-b border-slate-600/60 text-[11px]">
-        <span className="font-mono-tabular font-semibold uppercase tracking-wide text-[#FF6F61]">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-[#101A30] border-b border-slate-800 text-[11px]">
+        <span className="font-mono-tabular font-semibold uppercase tracking-wide text-[#00D5FF]">
           {language || 'code'}
         </span>
         <button
@@ -102,7 +102,7 @@ const CodeBlockView: React.FC<{ language: string; code: string }> = ({ language,
         >
           {copied ? (
             <>
-              <Check className="w-3 h-3 text-[#10B981]" />
+              <Check className="w-3 h-3 text-[#00E6C7]" />
               <span>تم النسخ</span>
             </>
           ) : (

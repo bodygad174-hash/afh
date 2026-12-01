@@ -5,27 +5,38 @@ import {
   CheckCheck,
   Cloud,
   Download,
+  Globe,
+  Keyboard,
   LogIn,
   LogOut,
   Menu,
   Moon,
-  Palette,
   Plus,
   Settings,
+  Shield,
+  Sparkles,
   Sun,
   Trash2,
   User as UserIcon,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
-import { FALLBACK_AFH_LOGO_PATH, OFFICIAL_AFH_LOGO_PATH } from '../data/presets';
-import type { AIModelInfo, AppSettings, WorkspaceNotification, WorkspaceSection } from '../types/studio';
+import { TRANSLATIONS, type UILanguage } from '../i18n/translations';
+import type {
+  AccountUsageSummary,
+  AIModelInfo,
+  AppSettings,
+  WorkspaceNotification,
+  WorkspaceSection,
+} from '../types/studio';
 import type { LayoutMode } from '../utils/layoutMode';
+import { AFHLogo } from './AFHLogo';
+import { ModelSelector } from './ModelSelector';
 
 export type WorkspaceView = WorkspaceSection;
 
 interface TopBarProps {
   layoutMode?: LayoutMode;
+  language: UILanguage;
+  onToggleLanguage: () => void;
   workspaceView?: WorkspaceSection;
   onChangeWorkspaceView?: (view: WorkspaceSection) => void;
   onNewChat: () => void;
@@ -38,29 +49,26 @@ interface TopBarProps {
   onMarkAllNotificationsRead: () => void;
   onClearNotifications: () => void;
   user: User | null;
-  onSignIn: () => Promise<User | null>;
+  accountSummary: AccountUsageSummary | null;
+  onOpenAuthModal: () => void;
   onSignOut: () => Promise<void>;
   onOpenSettings: () => void;
+  onOpenShortcuts?: () => void;
   onOpenExport: () => void;
   onOpenCloudProjects: () => void;
   onOpenMobileDrawer?: () => void;
-  brandLogoDataUrl?: string;
   sceneCount: number;
 }
 
-const WORKSPACE_TITLES: Record<WorkspaceSection, string> = {
-  chat: 'المحادثة الذكية',
-  images: 'إنشاء الصور بالذكاء الاصطناعي',
-  production: 'استوديو الفيديو والمشاهد',
-};
-
 export const TopBar: React.FC<TopBarProps> = ({
   layoutMode = 'desktop',
-  workspaceView = 'chat',
+  language,
+  onToggleLanguage,
+  workspaceView = 'home',
   onChangeWorkspaceView,
   onNewChat,
   models = [],
-  selectedModel = 'gemini-4-hydrogen',
+  selectedModel = 'afh-flash',
   onChangeModel,
   theme,
   onToggleTheme,
@@ -68,35 +76,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   onMarkAllNotificationsRead,
   onClearNotifications,
   user,
-  onSignIn,
+  accountSummary,
+  onOpenAuthModal,
   onSignOut,
   onOpenSettings,
+  onOpenShortcuts,
   onOpenExport,
   onOpenCloudProjects,
   onOpenMobileDrawer,
-  brandLogoDataUrl,
   sceneCount,
 }) => {
-  const [logoSrc, setLogoSrc] = useState(brandLogoDataUrl || OFFICIAL_AFH_LOGO_PATH);
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
 
   const notifRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
+  const isAr = language === 'ar';
+  const copy = TRANSLATIONS[language];
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -119,175 +116,178 @@ export const TopBar: React.FC<TopBarProps> = ({
       window.matchMedia?.('(prefers-color-scheme: dark)').matches);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const effectiveLogo = brandLogoDataUrl || logoSrc;
+
+  const navLinks: Array<{ id: WorkspaceSection; label: string }> = [
+    { id: 'home', label: copy.nav.home },
+    { id: 'chat', label: copy.nav.chat },
+    { id: 'images', label: copy.nav.images },
+    { id: 'production', label: `${copy.nav.video}${sceneCount > 0 ? ` (${sceneCount})` : ''}` },
+    ...(accountSummary?.isAdmin ? [{ id: 'admin' as WorkspaceSection, label: copy.nav.admin }] : []),
+  ];
 
   const renderUtilityControls = (compact = false) => (
     <div className="flex items-center gap-1.5 shrink-0">
-      {/* Real Browser Online/Offline Status */}
-      {!compact && (
-        <div
-          data-testid="connection-status"
-          aria-label={isOnline ? 'متصل بالإنترنت' : 'غير متصل بالإنترنت'}
-          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
-            isOnline
-              ? 'border-[#10B981]/30 bg-[#10B981]/10 text-[#047857] dark:text-[#34D399]'
-              : 'border-amber-400/50 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-          }`}
-        >
-          {isOnline ? (
-            <Wifi className="w-3.5 h-3.5 text-[#10B981]" />
-          ) : (
-            <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-          )}
-          <span>{isOnline ? 'متصل' : 'غير متصل'}</span>
-        </div>
-      )}
+      <button
+        type="button"
+        data-testid="language-toggle-btn"
+        onClick={onToggleLanguage}
+        aria-label={isAr ? 'Switch to English' : 'التبديل للعربية'}
+        title={isAr ? 'English' : 'العربية'}
+        className="min-h-[34px] px-2 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#101A30] text-[11px] font-bold text-[#080D19] dark:text-[#F5F8FF] hover:border-[#00D5FF] cursor-pointer transition-colors"
+      >
+        <Globe className="w-3.5 h-3.5 text-[#00D5FF]" />
+        <span dir="ltr">{isAr ? 'EN' : 'AR'}</span>
+      </button>
 
-      {/* Light/Dark Theme Toggle */}
       <button
         type="button"
         data-testid="theme-toggle-btn"
         onClick={onToggleTheme}
-        aria-label={isDarkActive ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
-        title={isDarkActive ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
-        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 hover:border-[#13879A] cursor-pointer transition-colors"
+        aria-label={isDarkActive ? (isAr ? 'الوضع النهاري' : 'Light Mode') : isAr ? 'الوضع الليلي' : 'Dark Mode'}
+        className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#101A30] text-[#1677FF] dark:text-[#00D5FF] hover:border-[#00D5FF] cursor-pointer transition-colors"
       >
-        {isDarkActive ? <Sun className="w-4 h-4 text-[#00BFB2]" /> : <Moon className="w-4 h-4" />}
+        {isDarkActive ? <Sun className="w-4 h-4 text-[#00E6C7]" /> : <Moon className="w-4 h-4" />}
       </button>
 
-      {/* Notifications Bell & Popover */}
-      <div className="relative" ref={notifRef}>
+      {!compact && onOpenShortcuts && (
         <button
           type="button"
-          data-testid="notifications-btn"
-          onClick={() => {
-            setNotifOpen((o) => !o);
-            setAccountOpen(false);
-          }}
-          aria-label="الإشعارات"
-          aria-expanded={notifOpen}
-          className="relative min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-slate-200 hover:border-[#13879A] cursor-pointer transition-colors"
+          data-testid="shortcuts-btn"
+          onClick={onOpenShortcuts}
+          aria-label={isAr ? 'اختصارات لوحة المفاتيح' : 'Keyboard shortcuts'}
+          title={isAr ? 'اختصارات لوحة المفاتيح (?)' : 'Keyboard shortcuts (?)'}
+          className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#101A30] text-[#080D19] dark:text-[#F5F8FF] hover:border-[#00D5FF] cursor-pointer transition-colors"
         >
-          <Bell className="w-4 h-4" />
-          {unreadCount > 0 && (
-            <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FF6F61] text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
-              {unreadCount > 9 ? '9+' : unreadCount}
-            </span>
-          )}
+          <Keyboard className="w-4 h-4 text-[#00D5FF]" />
         </button>
+      )}
 
-        {notifOpen && (
-          <div
-            role="dialog"
-            aria-label="إشعارات مساحة العمل"
-            className="absolute end-0 mt-2 w-72 sm:w-80 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] shadow-xl z-50 overflow-hidden"
+      {!compact && (
+        <div className="relative" ref={notifRef}>
+          <button
+            type="button"
+            data-testid="notifications-btn"
+            onClick={() => {
+              setNotifOpen((o) => !o);
+              setAccountOpen(false);
+            }}
+            aria-label={isAr ? 'الإشعارات' : 'Notifications'}
+            aria-expanded={notifOpen}
+            className="relative min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#101A30] text-[#080D19] dark:text-[#F5F8FF] hover:border-[#00D5FF] cursor-pointer transition-colors"
           >
-            <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] dark:border-slate-700 flex items-center justify-between gap-2 bg-[#F6F8FA] dark:bg-slate-900/60">
-              <span className="text-xs font-extrabold text-[#2A3890] dark:text-sky-300">
-                الإشعارات ({notifications.length})
+            <Bell className="w-4 h-4" />
+            {unreadCount > 0 && (
+              <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-[#1677FF] text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                {unreadCount > 9 ? '9+' : unreadCount}
               </span>
-              <div className="flex items-center gap-1.5">
-                {unreadCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={onMarkAllNotificationsRead}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#13879A] hover:underline cursor-pointer"
-                  >
-                    <CheckCheck className="w-3.5 h-3.5" />
-                    <span>تحديد كمقروء</span>
-                  </button>
-                )}
-                {notifications.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onClearNotifications}
-                    aria-label="مسح الإشعارات"
-                    className="p-1 text-slate-400 hover:text-red-500 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div
+              role="dialog"
+              aria-label={isAr ? 'إشعارات المنصة' : 'Notifications'}
+              className="absolute end-0 mt-2 w-72 sm:w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101A30] shadow-xl z-50 overflow-hidden"
+            >
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#080D19]">
+                <span className="text-xs font-extrabold text-[#1677FF] dark:text-[#00D5FF]">
+                  {isAr ? `الإشعارات (${notifications.length})` : `Notifications (${notifications.length})`}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={onMarkAllNotificationsRead}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00D5FF] hover:underline cursor-pointer"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'تمت القراءة' : 'Mark read'}</span>
+                    </button>
+                  )}
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onClearNotifications}
+                      aria-label={isAr ? 'مسح الإشعارات' : 'Clear notifications'}
+                      className="p-1 text-slate-400 hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {notifications.length === 0 ? (
+                  <p className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {isAr ? 'لا توجد إشعارات جديدة.' : 'No new notifications.'}
+                  </p>
+                ) : (
+                  notifications.map((n) => (
+                    <div key={n.id} className="p-3 space-y-0.5 text-xs">
+                      <p className="font-bold text-[#080D19] dark:text-[#F5F8FF]">{n.title}</p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {n.message}
+                      </p>
+                    </div>
+                  ))
                 )}
               </div>
             </div>
+          )}
+        </div>
+      )}
 
-            <div className="max-h-64 overflow-y-auto divide-y divide-[#E2E8F0] dark:divide-slate-800">
-              {notifications.length === 0 ? (
-                <p className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                  لا توجد إشعارات جديدة حالياً.
-                </p>
-              ) : (
-                notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className={`p-3 space-y-0.5 text-xs ${
-                      n.read ? 'opacity-75' : 'bg-[#2A3890]/5 dark:bg-[#13879A]/10'
-                    }`}
-                  >
-                    <p className="font-bold text-[#2A3890] dark:text-slate-100">{n.title}</p>
-                    <p className="text-[11px] text-[#2D3748] dark:text-slate-300 leading-relaxed">
-                      {n.message}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* User Account Avatar & Dropdown */}
+      {/* User Account Trigger */}
       <div className="relative" ref={accountRef}>
         <button
           type="button"
           data-testid="account-menu-btn"
           onClick={() => {
+            if (!user) {
+              onOpenAuthModal();
+              return;
+            }
             setAccountOpen((o) => !o);
             setNotifOpen(false);
           }}
-          aria-label="حساب المستخدم"
+          aria-label={isAr ? 'حساب المستخدم' : 'User account'}
           aria-expanded={accountOpen}
-          className="inline-flex items-center gap-1.5 min-h-[36px] px-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 hover:border-[#13879A] cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1.5 min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#101A30] hover:border-[#00D5FF] cursor-pointer transition-colors"
         >
           {user?.photoURL ? (
             <img
               src={user.photoURL}
-              alt={user.displayName || 'الحساب'}
+              alt={user.displayName || 'AFH AI'}
               referrerPolicy="no-referrer"
-              className="w-6 h-6 rounded-full object-cover"
+              className="w-5 h-5 rounded-full object-cover"
             />
           ) : (
-            <span className="w-6 h-6 rounded-full bg-[#2A3890] text-white text-[11px] font-bold flex items-center justify-center">
-              {user ? (user.displayName || user.email || 'A').charAt(0).toUpperCase() : <UserIcon className="w-3.5 h-3.5" />}
+            <span className="w-5 h-5 rounded-full bg-[#1677FF] text-white text-[10px] font-bold flex items-center justify-center">
+              {user
+                ? (user.displayName || user.email || 'A').charAt(0).toUpperCase()
+                : <UserIcon className="w-3 h-3" />}
             </span>
           )}
           {!compact && (
-            <span className="hidden lg:inline text-xs font-bold text-[#2D3748] dark:text-slate-200 max-w-[110px] truncate">
-              {user ? user.displayName || 'حسابي' : 'الحساب'}
+            <span className="hidden xl:inline text-xs font-bold text-[#080D19] dark:text-[#F5F8FF] max-w-[100px] truncate">
+              {user ? user.displayName || copy.auth.accountOverview : copy.auth.signIn}
             </span>
           )}
         </button>
 
-        {accountOpen && (
+        {accountOpen && user && (
           <div
             role="menu"
-            aria-label="قائمة الحساب"
-            className="absolute end-0 mt-2 w-60 rounded-xl border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-[#162033] shadow-xl z-50 overflow-hidden divide-y divide-[#E2E8F0] dark:divide-slate-700"
+            className="absolute end-0 mt-2 w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101A30] shadow-xl z-50 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800"
           >
-            <div className="p-3 bg-[#F6F8FA] dark:bg-slate-900/60">
-              {user ? (
-                <div className="space-y-0.5">
-                  <p className="text-xs font-extrabold text-[#2A3890] dark:text-sky-300 truncate">
-                    {user.displayName || 'مستخدم AFH AI'}
-                  </p>
-                  <p dir="ltr" className="text-[11px] text-slate-600 dark:text-slate-400 truncate text-right">
-                    {user.email}
-                  </p>
-                </div>
-              ) : (
-                <p className="text-xs font-semibold text-[#2D3748] dark:text-slate-300">
-                  وضع محلي — سجّل الدخول للمزامنة السحابية
-                </p>
-              )}
+            <div className="p-3 bg-slate-50 dark:bg-[#080D19]">
+              <p className="text-xs font-extrabold text-[#1677FF] dark:text-[#00D5FF] truncate">
+                {user.displayName || 'AFH AI Member'}
+              </p>
+              <p dir="ltr" className="text-[11px] text-slate-500 dark:text-slate-400 truncate text-start">
+                {user.email}
+              </p>
             </div>
 
             <div className="p-1.5 space-y-0.5 text-xs">
@@ -296,13 +296,42 @@ export const TopBar: React.FC<TopBarProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setAccountOpen(false);
+                  onOpenAuthModal();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+              >
+                <UserIcon className="w-4 h-4 text-[#00D5FF]" />
+                <span>{copy.auth.accountOverview}</span>
+              </button>
+
+              {accountSummary?.isAdmin && onChangeWorkspaceView && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountOpen(false);
+                    onChangeWorkspaceView('admin');
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                >
+                  <Shield className="w-4 h-4 text-[#00E6C7]" />
+                  <span>{copy.nav.admin}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAccountOpen(false);
                   onOpenCloudProjects();
                 }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2D3748] dark:text-slate-200 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
               >
-                <Cloud className="w-4 h-4 text-[#13879A]" />
-                <span>المشاريع السحابية</span>
+                <Cloud className="w-4 h-4 text-[#1677FF]" />
+                <span>{isAr ? 'المشاريع السحابية' : 'Cloud Projects'}</span>
               </button>
+
               <button
                 type="button"
                 role="menuitem"
@@ -310,38 +339,24 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setAccountOpen(false);
                   onOpenSettings();
                 }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2D3748] dark:text-slate-200 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
               >
-                <Palette className="w-4 h-4 text-[#FF6F61]" />
-                <span>الهوية والمظهر</span>
+                <Settings className="w-4 h-4 text-[#875BFF]" />
+                <span>{isAr ? 'الإعدادات' : 'Settings'}</span>
               </button>
-              {user ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onSignOut();
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 font-semibold cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onSignIn();
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[#2A3890] dark:text-sky-300 hover:bg-[#F6F8FA] dark:hover:bg-slate-800 font-bold cursor-pointer"
-                >
-                  <LogIn className="w-4 h-4 text-[#10B981]" />
-                  <span>تسجيل الدخول بحساب Google</span>
-                </button>
-              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAccountOpen(false);
+                  onSignOut();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{copy.auth.signOut}</span>
+              </button>
             </div>
           </div>
         )}
@@ -353,59 +368,51 @@ export const TopBar: React.FC<TopBarProps> = ({
     return (
       <header
         data-testid="topbar-mobile"
-        className="h-[54px] px-2.5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-1.5 shrink-0"
+        className="h-[54px] px-2.5 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 shrink-0"
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          {onOpenMobileDrawer && (
+          {onOpenMobileDrawer && workspaceView === 'chat' && (
             <button
               type="button"
               onClick={onOpenMobileDrawer}
-              aria-label="فتح سجل المحادثات"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 cursor-pointer shrink-0"
+              aria-label={isAr ? 'سجل المحادثات' : 'Chat history'}
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#101A30] cursor-pointer shrink-0"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-4 h-4 text-[#00D5FF]" />
             </button>
           )}
 
-          <a
-            href="#top"
-            onClick={(e) => e.preventDefault()}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => onChangeWorkspaceView?.('home')}
+            className="inline-flex items-center shrink-0 cursor-pointer"
           >
-            <img
-              src={effectiveLogo}
-              alt="AFH AI"
-              onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
-              className="h-8 w-12 object-contain shrink-0 rounded-lg bg-white p-0.5"
+            <AFHLogo variant="horizontal" size="xs" />
+          </button>
+
+          {workspaceView === 'chat' && models.length > 0 && onChangeModel && (
+            <ModelSelector
+              models={models}
+              selectedModelId={selectedModel}
+              onSelectModel={onChangeModel}
+              language={language}
+              compact
             />
-            <span dir="ltr" className="text-xs font-extrabold text-[#2A3890] dark:text-white">
-              AFH AI
-            </span>
-          </a>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onNewChat}
-            aria-label="محادثة جديدة"
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-sky-300 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-[#FF6F61]" />
-          </button>
-
+          {workspaceView === 'chat' && (
+            <button
+              type="button"
+              onClick={onNewChat}
+              aria-label={copy.chat.newChat}
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#101A30] text-[#00E6C7] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          )}
           {renderUtilityControls(true)}
-
-          <button
-            type="button"
-            onClick={onOpenExport}
-            aria-label="تصدير الفيديو"
-            style={{ backgroundColor: 'var(--afh-royal)' }}
-            className="inline-flex items-center gap-1 min-h-[36px] px-2.5 text-[11px] font-bold text-white rounded-lg cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>تصدير</span>
-          </button>
         </div>
       </header>
     );
@@ -415,127 +422,155 @@ export const TopBar: React.FC<TopBarProps> = ({
     return (
       <header
         data-testid="topbar-tablet"
-        className="h-14 px-3.5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-2 shrink-0"
+        className="h-14 px-3.5 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0"
       >
-        <div className="flex items-center gap-2.5 shrink-0">
-          <a
-            href="#top"
-            onClick={(e) => e.preventDefault()}
-            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => onChangeWorkspaceView?.('home')}
+            className="cursor-pointer shrink-0"
           >
-            <img
-              src={effectiveLogo}
-              alt="AFH AI"
-              onError={() => setLogoSrc(FALLBACK_AFH_LOGO_PATH)}
-              className="h-8 w-12 object-contain shrink-0 rounded-lg bg-white p-0.5"
-            />
-            <span dir="ltr" className="text-sm font-extrabold text-[#2A3890] dark:text-white">
-              AFH AI
-            </span>
-          </a>
+            <AFHLogo variant="horizontal" size="sm" />
+          </button>
 
-          {onChangeWorkspaceView && (
-            <div className="flex items-center gap-1 p-0.5 bg-[#EDF2F7] dark:bg-slate-800 rounded-lg border border-[#E2E8F0] dark:border-slate-700">
-              {(
-                [
-                  { id: 'chat', label: 'المحادثة' },
-                  { id: 'images', label: 'الصور' },
-                  { id: 'production', label: `الفيديو (${sceneCount})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onChangeWorkspaceView(tab.id)}
-                  className={`min-h-[32px] px-2.5 text-xs font-bold rounded-md cursor-pointer ${
-                    workspaceView === tab.id
-                      ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
-                      : 'text-[#2D3748] dark:text-slate-300'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+          {workspaceView === 'chat' && models.length > 0 && onChangeModel ? (
+            <ModelSelector
+              models={models}
+              selectedModelId={selectedModel}
+              onSelectModel={onChangeModel}
+              language={language}
+              compact
+            />
+          ) : (
+            onChangeWorkspaceView && (
+              <nav className="flex items-center gap-1">
+                {navLinks.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => onChangeWorkspaceView(tab.id)}
+                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                      workspaceView === tab.id
+                        ? 'bg-[#1677FF] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-[#00D5FF]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </nav>
+            )
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {renderUtilityControls(false)}
-
           <button
             type="button"
             onClick={onOpenSettings}
-            aria-label="الإعدادات"
-            className="p-2 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 text-[#2A3890] dark:text-slate-200 cursor-pointer"
+            aria-label={isAr ? 'الإعدادات' : 'Settings'}
+            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#101A30] cursor-pointer"
           >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenExport}
-            style={{ backgroundColor: 'var(--afh-royal)' }}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 text-xs font-bold text-white rounded-lg cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>تصدير</span>
+            <Settings className="w-4 h-4 text-[#00D5FF]" />
           </button>
         </div>
       </header>
     );
   }
 
+  // Desktop 3-Zone Header: Brand (+ ModelSelector in chat) | Single-line Nav | Utilities + 1 Primary CTA
   return (
     <header
       data-testid="topbar-desktop"
-      className="h-[58px] px-5 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-4 shrink-0"
+      className="h-[58px] px-5 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0"
     >
-      <div className="flex items-center gap-3 min-w-0">
-        <h1 className="text-sm font-extrabold text-[#2A3890] dark:text-white truncate">
-          {WORKSPACE_TITLES[workspaceView]}
-        </h1>
-
-        {models.length > 0 && onChangeModel && workspaceView === 'chat' && (
-          <select
-            aria-label="اختيار نموذج الذكاء الاصطناعي"
-            value={selectedModel}
-            onChange={(e) => onChangeModel(e.target.value)}
-            dir="ltr"
-            className="max-w-[240px] rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F6F8FA] dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-[#2A3890] dark:text-sky-300 focus:border-[#13879A] focus:outline-none cursor-pointer"
+      {/* Zone 1: Brand + Active Model Selector */}
+      <div className="flex items-center gap-3 min-w-0 shrink-0">
+        {workspaceView === 'home' ? (
+          <button
+            type="button"
+            onClick={() => onChangeWorkspaceView?.('home')}
+            className="cursor-pointer shrink-0"
           >
-            {models
-              .filter((m) => m.capabilities.includes('chat'))
-              .map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-          </select>
+            <AFHLogo variant="horizontal" size="sm" />
+          </button>
+        ) : workspaceView === 'chat' && models.length > 0 && onChangeModel ? (
+          <ModelSelector
+            models={models}
+            selectedModelId={selectedModel}
+            onSelectModel={onChangeModel}
+            language={language}
+          />
+        ) : (
+          <span className="text-sm font-extrabold text-[#080D19] dark:text-[#F5F8FF] truncate">
+            {navLinks.find((l) => l.id === workspaceView)?.label || 'AFH AI'}
+          </span>
         )}
       </div>
 
+      {/* Zone 2: Single-line Primary Navigation */}
+      {onChangeWorkspaceView && (
+        <nav aria-label={isAr ? 'التنقل الرئيسي' : 'Main Navigation'} className="flex items-center gap-1 shrink-0">
+          {navLinks.map((link) => {
+            const active = workspaceView === link.id;
+            return (
+              <button
+                key={link.id}
+                type="button"
+                onClick={() => onChangeWorkspaceView(link.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#1677FF]/12 text-[#1677FF] dark:bg-[#00D5FF]/15 dark:text-[#00D5FF]'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-[#080D19] dark:hover:text-white'
+                }`}
+              >
+                {link.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Zone 3: Utilities + 1 Primary CTA */}
       <div className="flex items-center gap-2 shrink-0">
         {renderUtilityControls(false)}
 
-        <button
-          type="button"
-          onClick={onOpenCloudProjects}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#2D3748] dark:text-slate-200 bg-[#F6F8FA] dark:bg-slate-800 hover:bg-[#EDF2F7] dark:hover:bg-slate-700 border border-[#CBD5E1] dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-        >
-          <Cloud className={`w-4 h-4 ${user ? 'text-[#10B981]' : 'text-[#13879A]'}`} />
-          <span>{user ? 'مشاريعي · متصل' : 'مشاريعي'}</span>
-        </button>
+        {workspaceView === 'production' ? (
+          <button
+            type="button"
+            onClick={onOpenExport}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#1677FF] hover:bg-[#1677FF]/90 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-[#00D5FF]" />
+            <span>{isAr ? 'تصدير الفيديو' : 'Export Video'}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (workspaceView === 'chat') {
+                onNewChat();
+              } else {
+                onChangeWorkspaceView?.('chat');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#1677FF] hover:bg-[#1677FF]/90 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#00D5FF]" />
+            <span>{workspaceView === 'chat' ? copy.chat.newChat : copy.nav.startChatting}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={onOpenExport}
-          style={{ backgroundColor: 'var(--afh-royal)' }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white hover:brightness-110 rounded-lg transition-all whitespace-nowrap cursor-pointer"
-        >
-          <Download className="w-4 h-4" />
-          <span>تصدير الفيديو</span>
-        </button>
+        {!user && (
+          <button
+            type="button"
+            onClick={onOpenAuthModal}
+            className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold border border-slate-200 dark:border-slate-700 rounded-lg hover:border-[#00D5FF] cursor-pointer"
+          >
+            <LogIn className="w-3.5 h-3.5 text-[#00E6C7]" />
+            <span>{copy.auth.signIn}</span>
+          </button>
+        )}
       </div>
     </header>
   );

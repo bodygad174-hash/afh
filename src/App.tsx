@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar, type WorkspaceView } from './components/TopBar';
 import { DesktopNavySidebar } from './components/DesktopNavySidebar';
+import { HomePage } from './components/HomePage';
+import { AdminDashboard } from './components/AdminDashboard';
+import { AuthModal } from './components/AuthModal';
 import { AIChatWorkspace } from './components/AIChatWorkspace';
 import { ImageGeneratorWorkspace } from './components/ImageGeneratorWorkspace';
 import { SceneListPanel } from './components/SceneListPanel';
@@ -12,10 +15,13 @@ import { CloudProjectsModal } from './components/CloudProjectsModal';
 import { StoryboardModal } from './components/StoryboardModal';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpSupportModal } from './components/HelpSupportModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { ProjectsMemoryModal } from './components/ProjectsMemoryModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MobileMorePanel } from './components/MobileMorePanel';
 import { TabletWorkspaceDrawer } from './components/TabletWorkspaceDrawer';
 import { useCloudAuth } from './hooks/useCloudAuth';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useViewportLayout } from './hooks/useViewportLayout';
 import { useVoiceAssistant } from './hooks/useVoiceAssistant';
 import {
@@ -23,6 +29,7 @@ import {
   detectVideoGenerationIntent,
   stripChatBinaryDataForStorage,
 } from './utils/chatHelpers';
+import { checkModelSwitchCompatibility } from './utils/modelRegistry';
 import {
   applyThemeToDocument,
   loadAppSettings,
@@ -33,6 +40,7 @@ import {
   createBlankScene,
   CURATED_ELEVENLABS_VOICES,
   EMPTY_INITIAL_PROJECT,
+  REFERENCE_INTRO_PROJECT,
   type AITemplate,
 } from './data/presets';
 import {
@@ -45,6 +53,7 @@ import { measureAudioDurationSec } from './engine/audioUtils';
 import { safeParseJsonResponse } from './utils/httpUtils';
 import type {
   AIModelInfo,
+  AIProjectRecord,
   AIVideoCategory,
   AppSettings,
   BrandConfig,
@@ -59,8 +68,13 @@ import type {
   GeneratedMediaCard,
   GroundingSource,
   ProjectState,
+  SavedPromptRecord,
   Scene,
   SubjectMode,
+  ToolConfigRecord,
+  TransitionType,
+  UserFileRecord,
+  UserMemoryRecord,
   VoiceName,
   VoiceProvider,
   WorkspaceNotification,
@@ -167,13 +181,25 @@ export default function App() {
   const [codeAssistEnabled, setCodeAssistEnabled] = useState(false);
   const [isTemporaryChat, setIsTemporaryChat] = useState<boolean>(settings.temporaryChatDefault);
 
-  // AI Models & Generated Images (starts empty: zero mock data)
+  // AI Models, Tools, Prompts, Projects & Memory
   const [models, setModels] = useState<AIModelInfo[]>([]);
+  const [tools, setTools] = useState<ToolConfigRecord[]>([]);
+  const [prompts, setPrompts] = useState<SavedPromptRecord[]>([]);
+  const [aiProjects, setAiProjects] = useState<AIProjectRecord[]>([]);
+  const [activeAIProjectId, setActiveAIProjectId] = useState<string | null>(null);
+  const [memories, setMemories] = useState<UserMemoryRecord[]>([]);
+  const [userFiles, setUserFiles] = useState<UserFileRecord[]>([]);
+  const [activeProjectFiles, setActiveProjectFiles] = useState<UserFileRecord[]>([]);
+  const [imageCapability, setImageCapability] = useState<{
+    available: boolean;
+    reason: 'paid_key_required' | 'unconfigured' | null;
+  }>({ available: true, reason: null });
   const [selectedModel, setSelectedModel] = useState<string>(settings.defaultModel);
+  const [modelSwitchNotice, setModelSwitchNotice] = useState<string | null>(null);
   const [generatedImages, setGeneratedImages] = useState<GeneratedImageItem[]>([]);
   const [imagesInitialPrompt, setImagesInitialPrompt] = useState<string | undefined>(undefined);
 
-  // Active workspace view ('chat' | 'images' | 'production')
+  // Active workspace view ('home' | 'chat' | 'images' | 'production' | 'admin')
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(settings.defaultWorkspace);
 
   // Workspace notifications feed
@@ -181,7 +207,7 @@ export default function App() {
     {
       id: 'notif-welcome',
       title: 'مرحباً بك في منصة AFH AI',
-      message: 'يمكنك بدء محادثة ذكية، إنشاء صور احترافية، أو إنتاج مشاهد فيديو متكاملة.',
+      message: 'كل الذكاء الاصطناعي في مكان واحد: 7 نماذج متخصصة، إنشاء صور، وإنتاج فيديو.',
       type: 'info',
       createdAt: new Date().toISOString(),
       read: false,
@@ -197,6 +223,7 @@ export default function App() {
     return false;
   });
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [loopPlayback, setLoopPlayback] = useState<boolean>(false);
 
   // ElevenLabs status & voices
   const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false);
@@ -205,13 +232,19 @@ export default function App() {
   );
 
   // Modals & Brand Profiles
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isReferenceOpen, setIsReferenceOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isCloudProjectsOpen, setIsCloudProjectsOpen] = useState(false);
+  const [isProjectsMemoryOpen, setIsProjectsMemoryOpen] = useState(false);
   const [isStoryboardOpen, setIsStoryboardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+  const [shortcutToast, setShortcutToast] = useState<{ label: string; keys: string[] } | null>(null);
+  const shortcutToastTimerRef = useRef<number | null>(null);
   const [activeCloudProjectId, setActiveCloudProjectId] = useState<number | null>(null);
   const [brandProfiles, setBrandProfiles] = useState<BrandProfile[]>(() => loadBrandProfiles());
 
@@ -223,6 +256,7 @@ export default function App() {
   const [tabletTab, setTabletTab] = useState<TabletDrawerTab>('scenes');
 
   const cloudAuth = useCloudAuth();
+  const isAdmin = Boolean(cloudAuth.accountSummary?.isAdmin);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // AI loading & error states
@@ -283,6 +317,13 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleLanguage = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      language: prev.language === 'ar' ? 'en' : 'ar',
+    }));
+  }, []);
+
   const activeChatSession = useMemo(
     () => chatSessions.find((s) => s.id === activeChatId) ?? chatSessions[0],
     [chatSessions, activeChatId]
@@ -298,31 +339,331 @@ export default function App() {
     [project.scenes, activeSceneId]
   );
 
-  // Fetch /api/models on startup
-  useEffect(() => {
-    let active = true;
-    fetch('/api/models')
-      .then((res) =>
-        res.ok
-          ? safeParseJsonResponse<{ models?: AIModelInfo[]; defaultModel?: string }>(res)
-          : null
-      )
-      .then((data: { models?: AIModelInfo[]; defaultModel?: string } | null) => {
-        if (!active || !data?.models) return;
-        setModels(data.models);
-        const fallbackModel =
-          data.defaultModel || data.models.find((m) => m.isDefault)?.id || data.models[0]?.id;
-        if (fallbackModel && !data.models.some((m) => m.id === selectedModel)) {
-          setSelectedModel(fallbackModel);
-        }
-      })
-      .catch(() => {
-        // ignore network errors on startup
+  const refreshModels = useCallback(async () => {
+    try {
+      const res = await fetch('/api/models');
+      if (!res.ok) return;
+      const data = await safeParseJsonResponse<{
+        models?: AIModelInfo[];
+        defaultModel?: string;
+        capabilitiesConfigured?: {
+          image?: boolean;
+          imageUnavailableReason?: 'paid_key_required' | 'unconfigured' | null;
+        };
+      }>(res);
+      if (data?.capabilitiesConfigured) {
+        setImageCapability({
+          available: Boolean(data.capabilitiesConfigured.image),
+          reason: data.capabilitiesConfigured.imageUnavailableReason ?? null,
+        });
+      }
+      if (!data?.models) return;
+      setModels(data.models);
+      setSelectedModel((curr) => {
+        if (data.models!.some((m) => m.id === curr)) return curr;
+        return data.defaultModel || data.models!.find((m) => m.isDefault)?.id || data.models![0]?.id || 'afh-flash';
       });
+    } catch {
+      // ignore network errors on startup
+    }
+  }, []);
+
+  const refreshToolsAndPrompts = useCallback(async () => {
+    try {
+      const token = cloudAuth.user ? await cloudAuth.getIdToken() : null;
+      const [toolsRes, promptsRes] = await Promise.all([
+        fetch('/api/tools'),
+        fetch('/api/prompts', {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }),
+      ]);
+      if (toolsRes.ok) {
+        const toolsData = await safeParseJsonResponse<{ tools?: ToolConfigRecord[] }>(toolsRes);
+        if (Array.isArray(toolsData.tools)) {
+          setTools(toolsData.tools);
+        }
+      }
+      if (promptsRes.ok) {
+        const promptsData = await safeParseJsonResponse<{ prompts?: SavedPromptRecord[] }>(promptsRes);
+        if (Array.isArray(promptsData.prompts)) {
+          setPrompts(promptsData.prompts);
+        }
+      }
+    } catch {
+      // ignore transient network errors on startup
+    }
+  }, [cloudAuth.getIdToken, cloudAuth.user]);
+
+  useEffect(() => {
+    refreshModels();
+  }, [refreshModels]);
+
+  useEffect(() => {
+    void refreshToolsAndPrompts();
+  }, [refreshToolsAndPrompts]);
+
+  // Hydrate per-user AI Projects, Persistent Memories & Knowledge Files when signed in
+  useEffect(() => {
+    const uid = cloudAuth.user?.uid;
+    if (!uid) {
+      setAiProjects([]);
+      setMemories([]);
+      setUserFiles([]);
+      setActiveProjectFiles([]);
+      setActiveAIProjectId(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token || cancelled) return;
+        const [projRes, memRes, filesRes] = await Promise.all([
+          fetch('/api/ai-projects', { headers: { Authorization: `Bearer ${token}` } }),
+          fetch('/api/memories', { headers: { Authorization: `Bearer ${token}` } }),
+          fetch('/api/files', { headers: { Authorization: `Bearer ${token}` } }),
+        ]);
+        if (projRes.ok && !cancelled) {
+          const data = await safeParseJsonResponse<{ projects?: AIProjectRecord[] }>(projRes);
+          if (Array.isArray(data.projects)) setAiProjects(data.projects);
+        }
+        if (memRes.ok && !cancelled) {
+          const data = await safeParseJsonResponse<{ memories?: UserMemoryRecord[] }>(memRes);
+          if (Array.isArray(data.memories)) setMemories(data.memories);
+        }
+        if (filesRes.ok && !cancelled) {
+          const data = await safeParseJsonResponse<{ files?: UserFileRecord[] }>(filesRes);
+          if (Array.isArray(data.files)) setUserFiles(data.files);
+        }
+      } catch {
+        // ignore transient errors
+      }
+    })();
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [selectedModel]);
+  }, [cloudAuth.getIdToken, cloudAuth.user?.uid]);
+
+  // Hydrate files attached to the currently active AI Project
+  useEffect(() => {
+    const uid = cloudAuth.user?.uid;
+    if (!uid || !activeAIProjectId) {
+      setActiveProjectFiles([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch(`/api/ai-projects/${encodeURIComponent(activeAIProjectId)}/files`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = await safeParseJsonResponse<{ files?: UserFileRecord[] }>(res);
+          if (Array.isArray(data.files)) setActiveProjectFiles(data.files);
+        }
+      } catch {
+        // ignore transient errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAIProjectId, cloudAuth.getIdToken, cloudAuth.user?.uid]);
+
+  const activeAIProject = useMemo(
+    () => aiProjects.find((p) => p.id === activeAIProjectId) ?? null,
+    [aiProjects, activeAIProjectId]
+  );
+
+  const handleChangeModel = useCallback(
+    (nextModelId: string) => {
+      const fromModel = models.find((m) => m.id === selectedModel);
+      const toModel = models.find((m) => m.id === nextModelId);
+      const compat = checkModelSwitchCompatibility(fromModel, toModel, []);
+      if (compat.hasWarning) {
+        setModelSwitchNotice(settings.language === 'en' ? compat.warningEn : compat.warningAr);
+      } else {
+        setModelSwitchNotice(null);
+      }
+      setSelectedModel(nextModelId);
+      setChatSessions((prev) =>
+        prev.map((s) => (s.id === activeChatId ? { ...s, modelId: nextModelId } : s))
+      );
+    },
+    [activeChatId, models, selectedModel, settings.language]
+  );
+
+  const handleStartFromHome = useCallback(
+    (modelId?: string) => {
+      if (modelId) {
+        handleChangeModel(modelId);
+      }
+      setMobileProductionTab(null);
+      setMobileTab('chat');
+      setWorkspaceView('chat');
+    },
+    [handleChangeModel]
+  );
+
+  const syncConversationToCloud = useCallback(
+    async (session: ChatSession) => {
+      if (!cloudAuth.user || session.isTemporary || session.messages.length === 0) return;
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token) return;
+        const cleanSession = stripChatBinaryDataForStorage([session])[0];
+        if (!cleanSession) return;
+        await fetch(`/api/conversations/${encodeURIComponent(session.id)}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ session: cleanSession }),
+        });
+      } catch {
+        // ignore transient background cloud sync errors
+      }
+    },
+    [cloudAuth]
+  );
+
+  // Hydrate user cloud conversations when authenticated
+  useEffect(() => {
+    if (!cloudAuth.user?.uid) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch('/api/conversations', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const data = await safeParseJsonResponse<{ conversations?: ChatSession[] }>(res);
+        if (!Array.isArray(data.conversations) || data.conversations.length === 0 || cancelled) {
+          return;
+        }
+        setChatSessions((prev) => {
+          const map = new Map<string, ChatSession>();
+          for (const localSess of prev) {
+            if (localSess.messages.length > 0 || localSess.isTemporary) {
+              map.set(localSess.id, localSess);
+            }
+          }
+          for (const cloudSess of data.conversations!) {
+            const existing = map.get(cloudSess.id);
+            if (
+              !existing ||
+              new Date(cloudSess.updatedAt).getTime() >= new Date(existing.updatedAt).getTime()
+            ) {
+              map.set(cloudSess.id, cloudSess);
+            }
+          }
+          const merged = Array.from(map.values()).sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+          );
+          return merged.length > 0 ? merged : prev;
+        });
+      } catch {
+        // ignore background cloud sync fetch errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuth.getIdToken, cloudAuth.user?.uid]);
+
+  const settingsHydratedUidRef = useRef<string | null>(null);
+  const skipNextCloudSettingsSyncRef = useRef(false);
+
+  // Hydrate persistent user_settings from PostgreSQL on sign-in
+  useEffect(() => {
+    const uid = cloudAuth.user?.uid;
+    if (!uid) {
+      settingsHydratedUidRef.current = null;
+      return;
+    }
+    if (settingsHydratedUidRef.current === uid) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token || cancelled) return;
+        const res = await fetch('/api/user/settings', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const data = await safeParseJsonResponse<{ settings?: Partial<AppSettings> | null }>(res);
+        settingsHydratedUidRef.current = uid;
+        if (data.settings && Object.keys(data.settings).length > 0 && !cancelled) {
+          skipNextCloudSettingsSyncRef.current = true;
+          setSettings((prev) => ({
+            ...prev,
+            ...data.settings,
+          }));
+        }
+      } catch {
+        // ignore transient fetch errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuth.getIdToken, cloudAuth.user?.uid]);
+
+  // Debounce-persist user_settings to PostgreSQL when signed in
+  useEffect(() => {
+    const uid = cloudAuth.user?.uid;
+    if (!uid || settingsHydratedUidRef.current !== uid) return;
+    if (skipNextCloudSettingsSyncRef.current) {
+      skipNextCloudSettingsSyncRef.current = false;
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const token = await cloudAuth.getIdToken();
+        if (!token) return;
+        await fetch('/api/user/settings', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            settings: {
+              language: settings.language,
+              theme: settings.theme,
+              density: settings.density,
+              defaultWorkspace: settings.defaultWorkspace,
+              defaultModel: settings.defaultModel,
+              accentColor: settings.accentColor,
+              streamingEnabled: settings.streamingEnabled,
+              enterToSend: settings.enterToSend,
+              memoryEnabled: settings.memoryEnabled,
+              temporaryChatDefault: settings.temporaryChatDefault,
+              preferredVoiceProvider: settings.preferredVoiceProvider,
+              preferredGeminiVoice: settings.preferredGeminiVoice,
+              playbackSpeed: settings.playbackSpeed,
+              showWatermark: settings.showWatermark,
+              defaultMusicVolume: settings.defaultMusicVolume,
+              sidebarCollapsedDefault: settings.sidebarCollapsedDefault,
+              brandPrimaryColor: settings.brandPrimaryColor,
+              brandStrongBlue: settings.brandStrongBlue,
+              brandNavyColor: settings.brandNavyColor,
+              brandTurquoiseColor: settings.brandTurquoiseColor,
+              fontPreference: settings.fontPreference,
+            },
+          }),
+        });
+      } catch {
+        // ignore transient network errors
+      }
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [cloudAuth.getIdToken, cloudAuth.user?.uid, settings]);
 
   // Fetch ElevenLabs availability & voices on mount
   const refreshElevenLabsVoices = useCallback(async () => {
@@ -420,6 +761,12 @@ export default function App() {
 
       const nextTime = timeRef.current + dt;
       if (nextTime >= totalDurationSec) {
+        if (loopPlayback && totalDurationSec > 0) {
+          setCurrentTimeSec(0);
+          if (entries[0]) setActiveSceneId(entries[0].scene.id);
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
         setCurrentTimeSec(totalDurationSec);
         setIsPlaying(false);
         return;
@@ -436,7 +783,7 @@ export default function App() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, totalDurationSec, entries, activeSceneId]);
+  }, [isPlaying, loopPlayback, totalDurationSec, entries, activeSceneId]);
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
@@ -654,6 +1001,34 @@ export default function App() {
     [openProductionView]
   );
 
+  const handleLoadDemoAndPlay = useCallback(() => {
+    const demoTransitions: TransitionType[] = ['fade', 'slide-left', 'zoom-in', 'wipe'];
+    const demoScenes = REFERENCE_INTRO_PROJECT.scenes.slice(0, 4).map((sc, idx) => ({
+      ...sc,
+      transition: demoTransitions[idx % demoTransitions.length],
+      transitionDurationSec: 0.55,
+      autoDuration: true,
+      durationSec: Math.min(3.4, estimateAutoDurationSec(sc)),
+    }));
+    setProject((prev) => ({
+      ...prev,
+      title: 'محاكاة فيديو تفاعلية — AFH AI',
+      brand: {
+        ...prev.brand,
+        aspectRatio: '16:9',
+        customWidth: 1280,
+        customHeight: 720,
+        defaultTransition: 'slide-left',
+      },
+      scenes: demoScenes,
+    }));
+    if (demoScenes[0]) {
+      setActiveSceneId(demoScenes[0].id);
+    }
+    setCurrentTimeSec(0);
+    setIsPlaying(true);
+  }, []);
+
   const handleResetProject = useCallback(() => {
     setIsPlaying(false);
     setActiveCloudProjectId(null);
@@ -816,6 +1191,35 @@ export default function App() {
         );
       };
 
+      const enabledMemories =
+        settings.memoryEnabled !== false
+          ? memories.filter((m) => m.isEnabled).map((m) => `- ${m.content}`)
+          : [];
+      const contextSections: string[] = [];
+      if (activeAIProject?.systemPrompt?.trim()) {
+        contextSections.push(
+          `Active Project (${activeAIProject.name}):\n${activeAIProject.systemPrompt.trim()}`
+        );
+      }
+      if (activeAIProject && activeProjectFiles.length > 0) {
+        let budget = 1800;
+        const excerpts: string[] = [];
+        for (const f of activeProjectFiles) {
+          if (budget <= 0) break;
+          if (f.extractedText?.trim()) {
+            const snippet = f.extractedText.trim().slice(0, budget);
+            excerpts.push(`[File: ${f.name}]\n${snippet}`);
+            budget -= snippet.length;
+          }
+        }
+        if (excerpts.length > 0) {
+          contextSections.push(`Active Project Knowledge Files:\n${excerpts.join('\n\n')}`);
+        }
+      }
+      if (enabledMemories.length > 0) {
+        contextSections.push(`User Preferences & Memory:\n${enabledMemories.slice(0, 12).join('\n')}`);
+      }
+
       const requestPayload = {
         messages: [...priorHistory, { role: 'user', text: effectivePrompt }],
         attachments: attachments.map((a) => ({
@@ -825,6 +1229,8 @@ export default function App() {
         })),
         model: selectedModel,
         webSearch: Boolean(options?.webSearch ?? webSearchEnabled),
+        codeAssist: Boolean(options?.codeAssist ?? codeAssistEnabled),
+        systemPrompt: contextSections.length > 0 ? contextSections.join('\n\n') : undefined,
         projectSummary: {
           sceneCount: project.scenes.length,
           aspectRatio: project.brand.aspectRatio,
@@ -834,12 +1240,49 @@ export default function App() {
         subjectMode: project.subjectMode || 'general',
       };
 
+      const authToken = cloudAuth.user ? await cloudAuth.getIdToken() : null;
+      const reqHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      };
+
+      const finishAndSync = (replyContent: string, extra: Partial<ChatMessage>) => {
+        const finalAssistant: ChatMessage = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: replyContent,
+          modelId: selectedModel,
+          createdAt: new Date().toISOString(),
+          ...extra,
+        };
+        setChatSessions((prev) =>
+          prev.map((s) => {
+            if (s.id !== sessionId) return s;
+            const exists = s.messages.some((m) => m.id === assistantMsgId);
+            const nextMsgs = exists
+              ? s.messages.map((m) => (m.id === assistantMsgId ? { ...m, ...finalAssistant } : m))
+              : [...s.messages, finalAssistant];
+            const updatedSession: ChatSession = {
+              ...s,
+              modelId: selectedModel,
+              updatedAt: new Date().toISOString(),
+              messages: nextMsgs,
+            };
+            void syncConversationToCloud(updatedSession);
+            return updatedSession;
+          })
+        );
+        if (cloudAuth.user) {
+          void cloudAuth.refreshAccountSummary();
+        }
+      };
+
       try {
         if (settings.streamingEnabled) {
-          addOrUpdateAssistant({ content: '' });
+          addOrUpdateAssistant({ content: '', modelId: selectedModel });
           const res = await fetch('/api/chat/stream', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: reqHeaders,
             body: JSON.stringify(requestPayload),
             signal: controller.signal,
           });
@@ -899,12 +1342,12 @@ export default function App() {
               const deltaText = evt.delta ?? evt.text;
               if ((currentEvent === 'chunk' || evt.type === 'delta' || Boolean(deltaText)) && deltaText) {
                 fullText += deltaText;
-                addOrUpdateAssistant({ content: fullText });
+                addOrUpdateAssistant({ content: fullText, modelId: selectedModel });
               }
               if (currentEvent === 'done' || evt.type === 'meta') {
                 if (!fullText && evt.reply) {
                   fullText = evt.reply;
-                  addOrUpdateAssistant({ content: fullText });
+                  addOrUpdateAssistant({ content: fullText, modelId: selectedModel });
                 }
                 if (evt.intent) streamMeta.intent = evt.intent;
                 if (evt.videoPlan) streamMeta.videoPlan = evt.videoPlan;
@@ -956,8 +1399,15 @@ export default function App() {
             if (generated) mediaCard = generated;
           }
 
-          addOrUpdateAssistant({
-            content: fullText || 'تم تنفيذ طلبك عبر AFH AI بنجاح.',
+          if (!fullText.trim() && !mediaCard) {
+            throw new Error(
+              settings.language === 'en'
+                ? 'No response text was returned by the model. Please retry or switch AFH models.'
+                : 'لم يُرجع النموذج أي استجابة نصية. يرجى إعادة المحاولة أو تجربة نموذج AFH آخر.'
+            );
+          }
+
+          finishAndSync(fullText, {
             factCheck: streamMeta.factCheck,
             groundingUrls: streamMeta.groundingUrls,
             mediaCard,
@@ -968,7 +1418,7 @@ export default function App() {
         // Standard non-streaming request
         const res = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: reqHeaders,
           body: JSON.stringify(requestPayload),
           signal: controller.signal,
         });
@@ -1012,9 +1462,15 @@ export default function App() {
           if (generated) mediaCard = generated;
         }
 
-        const replyText = data.reply || 'تم تنفيذ طلبك عبر AFH AI بنجاح.';
-        addOrUpdateAssistant({
-          content: replyText,
+        const replyText = (data.reply || '').trim();
+        if (!replyText && !mediaCard) {
+          throw new Error(
+            settings.language === 'en'
+              ? 'No response text was returned by the model. Please retry or switch AFH models.'
+              : 'لم يُرجع النموذج أي استجابة نصية. يرجى إعادة المحاولة أو تجربة نموذج AFH آخر.'
+          );
+        }
+        finishAndSync(replyText, {
           factCheck: data.factCheck,
           groundingUrls: data.groundingUrls,
           mediaCard,
@@ -1022,12 +1478,12 @@ export default function App() {
         return replyText;
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') {
-          addOrUpdateAssistant({ error: 'تم إيقاف التوليد بناءً على طلبك.' });
+          addOrUpdateAssistant({ error: 'تم إيقاف التوليد بناءً على طلبك.', modelId: selectedModel });
           return null;
         }
         const msg = err instanceof Error ? err.message : 'تعذر إرسال الرسالة.';
         setChatError(msg);
-        addOrUpdateAssistant({ content: msg, error: msg });
+        addOrUpdateAssistant({ content: msg, error: msg, modelId: selectedModel });
         return null;
       } finally {
         abortControllerRef.current = null;
@@ -1035,13 +1491,21 @@ export default function App() {
       }
     },
     [
+      activeAIProject,
+      activeProjectFiles,
+      cloudAuth,
+      codeAssistEnabled,
       handleGenerateStoryboard,
+      memories,
       project.brand.aspectRatio,
       project.brand.videoStyle,
       project.scenes.length,
       project.subjectMode,
       selectedModel,
+      settings.language,
+      settings.memoryEnabled,
       settings.streamingEnabled,
+      syncConversationToCloud,
       webSearchEnabled,
     ]
   );
@@ -1193,6 +1657,20 @@ export default function App() {
 
   const handleDeleteChatSession = useCallback(
     (id: string) => {
+      if (cloudAuth.user) {
+        void (async () => {
+          try {
+            const token = await cloudAuth.getIdToken();
+            if (!token) return;
+            await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            });
+          } catch {
+            // ignore cloud delete error
+          }
+        })();
+      }
       setChatSessions((prev) => {
         const next = prev.filter((s) => s.id !== id);
         if (next.length === 0) {
@@ -1206,20 +1684,36 @@ export default function App() {
         return next;
       });
     },
-    [activeChatId]
+    [activeChatId, cloudAuth]
   );
 
-  const handleTogglePinSession = useCallback((id: string) => {
-    setChatSessions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, isPinned: !s.isPinned } : s))
-    );
-  }, []);
+  const handleTogglePinSession = useCallback(
+    (id: string) => {
+      setChatSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== id) return s;
+          const updated = { ...s, isPinned: !s.isPinned, updatedAt: new Date().toISOString() };
+          void syncConversationToCloud(updated);
+          return updated;
+        })
+      );
+    },
+    [syncConversationToCloud]
+  );
 
-  const handleRenameSession = useCallback((id: string, title: string) => {
-    setChatSessions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, title } : s))
-    );
-  }, []);
+  const handleRenameSession = useCallback(
+    (id: string, title: string) => {
+      setChatSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== id) return s;
+          const updated = { ...s, title, updatedAt: new Date().toISOString() };
+          void syncConversationToCloud(updated);
+          return updated;
+        })
+      );
+    },
+    [syncConversationToCloud]
+  );
 
   const handleToggleTemporaryChat = useCallback(() => {
     setIsTemporaryChat((prev) => {
@@ -1454,6 +1948,118 @@ export default function App() {
     handleUpdateScene,
   ]);
 
+  const anyBlockingModalOpen =
+    isShortcutsOpen ||
+    isAuthModalOpen ||
+    isReferenceOpen ||
+    isTemplatesOpen ||
+    isExportOpen ||
+    isCloudProjectsOpen ||
+    isProjectsMemoryOpen ||
+    isStoryboardOpen ||
+    isSettingsOpen ||
+    isHelpOpen ||
+    isMobileDrawerOpen;
+
+  const handleCloseTopModal = useCallback(() => {
+    if (isShortcutsOpen) return setIsShortcutsOpen(false);
+    if (isAuthModalOpen) return setIsAuthModalOpen(false);
+    if (isSettingsOpen) return setIsSettingsOpen(false);
+    if (isHelpOpen) return setIsHelpOpen(false);
+    if (isProjectsMemoryOpen) return setIsProjectsMemoryOpen(false);
+    if (isExportOpen) return setIsExportOpen(false);
+    if (isCloudProjectsOpen) return setIsCloudProjectsOpen(false);
+    if (isStoryboardOpen) return setIsStoryboardOpen(false);
+    if (isTemplatesOpen) return setIsTemplatesOpen(false);
+    if (isReferenceOpen) return setIsReferenceOpen(false);
+    if (isMobileDrawerOpen) return setIsMobileDrawerOpen(false);
+  }, [
+    isAuthModalOpen,
+    isCloudProjectsOpen,
+    isExportOpen,
+    isHelpOpen,
+    isMobileDrawerOpen,
+    isProjectsMemoryOpen,
+    isReferenceOpen,
+    isSettingsOpen,
+    isShortcutsOpen,
+    isStoryboardOpen,
+    isTemplatesOpen,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (shortcutToastTimerRef.current !== null) {
+        window.clearTimeout(shortcutToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useKeyboardShortcuts({
+    enabled: shortcutsEnabled,
+    isModalOpen: anyBlockingModalOpen,
+    isShortcutsOpen,
+    actions: {
+      'close-modal': handleCloseTopModal,
+      'toggle-shortcuts': () => setIsShortcutsOpen((o) => !o),
+      'toggle-play': () => {
+        if (project.scenes.length === 0) {
+          handleLoadDemoAndPlay();
+        } else {
+          handleTogglePlay();
+        }
+      },
+      'new-chat': handleNewChat,
+      'add-scene': () => {
+        handleAddScene();
+        openProductionView();
+      },
+      'restart-playback': handleRestart,
+      'toggle-mute': () => setIsMuted((m) => !m),
+      'nav-home': () => {
+        setMobileProductionTab(null);
+        setWorkspaceView('home');
+      },
+      'nav-chat': () => {
+        setMobileProductionTab(null);
+        if (layoutMode === 'mobile') setMobileTab('chat');
+        setWorkspaceView('chat');
+      },
+      'nav-images': () => openImagesWorkspace(),
+      'nav-production': () => openProductionView(),
+      'open-projects-memory': () => setIsProjectsMemoryOpen(true),
+      'open-settings': () => setIsSettingsOpen(true),
+    },
+    isActionAvailable: (id) => {
+      if (id === 'close-modal') return anyBlockingModalOpen;
+      if (id === 'toggle-play') {
+        return (
+          workspaceView === 'production' ||
+          mobileProductionTab !== null ||
+          project.scenes.length > 0
+        );
+      }
+      if (id === 'restart-playback' || id === 'toggle-mute') {
+        return (
+          project.scenes.length > 0 &&
+          (workspaceView === 'production' || mobileProductionTab !== null)
+        );
+      }
+      return true;
+    },
+    onShortcutTriggered: (def) => {
+      if (def.id === 'close-modal' || def.id === 'toggle-shortcuts') return;
+      const label = settings.language === 'en' ? def.labelEn : def.labelAr;
+      setShortcutToast({ label, keys: def.keys });
+      if (shortcutToastTimerRef.current !== null) {
+        window.clearTimeout(shortcutToastTimerRef.current);
+      }
+      shortcutToastTimerRef.current = window.setTimeout(() => {
+        setShortcutToast(null);
+      }, 1700);
+    },
+  });
+
   const sceneListProps = {
     layoutMode,
     scenes: project.scenes,
@@ -1487,10 +2093,12 @@ export default function App() {
 
   const canvasStageProps = {
     layoutMode,
+    language: settings.language,
     project,
     currentTimeSec,
     isPlaying,
     isMuted,
+    loopPlayback,
     onTimeChange: (t: number) => {
       setIsPlaying(false);
       setCurrentTimeSec(t);
@@ -1498,10 +2106,23 @@ export default function App() {
     onTogglePlay: handleTogglePlay,
     onRestart: handleRestart,
     onToggleMute: () => setIsMuted((m) => !m),
+    onToggleLoop: () => setLoopPlayback((v) => !v),
+    onUpdateBrand: handleUpdateBrand,
+    onChangeTransition: (transition: TransitionType) =>
+      setProject((prev) => ({
+        ...prev,
+        brand: { ...prev.brand, defaultTransition: transition },
+        scenes: prev.scenes.map((sc) => ({
+          ...sc,
+          transition,
+          transitionDurationSec: sc.transitionDurationSec ?? 0.5,
+        })),
+      })),
     onSelectSceneById: setActiveSceneId,
     activeSceneId: activeScene?.id ?? '',
     onAddScene: handleAddScene,
     onOpenTemplates: () => setIsTemplatesOpen(true),
+    onLoadDemoAndPlay: handleLoadDemoAndPlay,
   };
 
   const inspectorProps = {
@@ -1543,6 +2164,11 @@ export default function App() {
 
   const chatWorkspaceProps = {
     layoutMode,
+    language: settings.language,
+    models,
+    selectedModelId: selectedModel,
+    modelSwitchNotice,
+    onDismissModelSwitchNotice: () => setModelSwitchNotice(null),
     sessions: chatSessions,
     activeSession: activeChatSession,
     onSelectSession: setActiveChatId,
@@ -1597,15 +2223,55 @@ export default function App() {
     onInterruptLiveVoice: voiceAssistant.interruptAndReplyNow,
     onToggleLiveMute: voiceAssistant.toggleLiveMute,
     onSpeakMessage: voiceAssistant.speakMessage,
-    brandLogoDataUrl: settings.brandLogoDataUrl,
     isMobileDrawerOpen,
     onCloseMobileDrawer: () => setIsMobileDrawerOpen(false),
+    enterToSend: settings.enterToSend,
+    tools,
+    prompts,
+    activeAIProject,
+    memoryCount: memories.filter((m) => m.isEnabled).length,
+    memoryEnabled: settings.memoryEnabled,
+    isCloudSignedIn: Boolean(cloudAuth.user),
+    onOpenProjectsMemory: () => setIsProjectsMemoryOpen(true),
+    onSavePrompt: async (title: string, content: string, category?: string) => {
+      const token = await cloudAuth.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/prompts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ title, content, category, language: settings.language }),
+      });
+      if (res.ok) {
+        const data = await safeParseJsonResponse<{ prompt?: SavedPromptRecord }>(res);
+        if (data.prompt) {
+          setPrompts((prev) => [data.prompt!, ...prev]);
+        }
+      }
+    },
+    onDeletePrompt: async (id: string) => {
+      const token = await cloudAuth.getIdToken();
+      if (!token) return;
+      const res = await fetch(`/api/prompts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setPrompts((prev) => prev.filter((p) => p.id !== id));
+      }
+    },
   };
 
   const imageWorkspaceNode = (
     <ImageGeneratorWorkspace
+      language={settings.language}
       images={generatedImages}
       initialPrompt={imagesInitialPrompt}
+      imageAvailable={imageCapability.available}
+      imageUnavailableReason={imageCapability.reason}
+      onRefreshCapabilities={refreshModels}
       onAddImages={(items) => setGeneratedImages((prev) => [...items, ...prev])}
       onDeleteImage={(id) =>
         setGeneratedImages((prev) => prev.filter((item) => item.id !== id))
@@ -1615,15 +2281,50 @@ export default function App() {
     />
   );
 
+  const homePageNode = (
+    <HomePage
+      language={settings.language}
+      models={models}
+      onStartChatting={handleStartFromHome}
+      onNavigateSection={(section) => {
+        if (section === 'chat') {
+          handleStartFromHome();
+        } else if (section === 'images') {
+          openImagesWorkspace();
+        } else if (section === 'production') {
+          openProductionView();
+        } else {
+          setWorkspaceView(section);
+        }
+      }}
+    />
+  );
+
+  const adminDashboardNode = (
+    <AdminDashboard
+      language={settings.language}
+      accountSummary={cloudAuth.accountSummary}
+      getIdToken={cloudAuth.getIdToken}
+      onOpenAuthModal={() => setIsAuthModalOpen(true)}
+      onRefreshPublicModels={refreshModels}
+      onRefreshToolsAndPrompts={refreshToolsAndPrompts}
+    />
+  );
+
   const topBarNode = (
     <TopBar
       layoutMode={layoutMode}
+      language={settings.language}
+      onToggleLanguage={handleToggleLanguage}
       workspaceView={workspaceView}
-      onChangeWorkspaceView={setWorkspaceView}
+      onChangeWorkspaceView={(view) => {
+        setMobileProductionTab(null);
+        setWorkspaceView(view);
+      }}
       onNewChat={handleNewChat}
       models={models}
       selectedModel={selectedModel}
-      onChangeModel={setSelectedModel}
+      onChangeModel={handleChangeModel}
       theme={settings.theme}
       onToggleTheme={handleToggleTheme}
       notifications={notifications}
@@ -1632,16 +2333,17 @@ export default function App() {
       }
       onClearNotifications={() => setNotifications([])}
       user={cloudAuth.user}
-      onSignIn={cloudAuth.signInWithGoogle}
+      accountSummary={cloudAuth.accountSummary}
+      onOpenAuthModal={() => setIsAuthModalOpen(true)}
       onSignOut={cloudAuth.signOutUser}
       onOpenSettings={() => setIsSettingsOpen(true)}
+      onOpenShortcuts={() => setIsShortcutsOpen(true)}
       onOpenExport={() => {
         setIsPlaying(false);
         setIsExportOpen(true);
       }}
       onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
       onOpenMobileDrawer={() => setIsMobileDrawerOpen(true)}
-      brandLogoDataUrl={settings.brandLogoDataUrl}
       sceneCount={project.scenes.length}
     />
   );
@@ -1654,10 +2356,11 @@ export default function App() {
         layoutMode === 'mobile' ? 'h-[100dvh]' : 'h-screen'
       } flex ${
         layoutMode === 'desktop' ? 'flex-row' : 'flex-col'
-      } bg-[#E2E4F0] dark:bg-[#0B1120] text-[#2D3748] dark:text-slate-100 overflow-hidden`}
+      } bg-[#F5F8FF] dark:bg-[#080D19] text-[#080D19] dark:text-[#F5F8FF] overflow-hidden`}
     >
-      {layoutMode === 'desktop' && (
+      {layoutMode === 'desktop' && workspaceView !== 'home' && (
         <DesktopNavySidebar
+          language={settings.language}
           workspaceView={workspaceView}
           onChangeWorkspaceView={setWorkspaceView}
           sessions={chatSessions}
@@ -1671,14 +2374,15 @@ export default function App() {
           onTogglePinSession={handleTogglePinSession}
           onRenameSession={handleRenameSession}
           sceneCount={project.scenes.length}
+          isAdmin={isAdmin}
           onOpenStoryboard={() => setIsStoryboardOpen(true)}
           onOpenCloudProjects={() => setIsCloudProjectsOpen(true)}
+          onOpenProjectsMemory={() => setIsProjectsMemoryOpen(true)}
           onOpenExport={() => {
             setIsPlaying(false);
             setIsExportOpen(true);
           }}
           onOpenSettings={() => setIsSettingsOpen(true)}
-          brandLogoDataUrl={settings.brandLogoDataUrl}
         />
       )}
 
@@ -1686,7 +2390,11 @@ export default function App() {
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {topBarNode}
           <main className="flex-1 flex flex-row min-h-0 overflow-hidden">
-            {workspaceView === 'chat' ? (
+            {workspaceView === 'home' ? (
+              homePageNode
+            ) : workspaceView === 'admin' ? (
+              adminDashboardNode
+            ) : workspaceView === 'chat' ? (
               <AIChatWorkspace {...chatWorkspaceProps} />
             ) : workspaceView === 'images' ? (
               imageWorkspaceNode
@@ -1706,22 +2414,30 @@ export default function App() {
       {layoutMode === 'mobile' && (
         <>
           <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {mobileProductionTab !== null ? (
+            {workspaceView === 'home' ? (
+              <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-16">
+                {homePageNode}
+              </div>
+            ) : workspaceView === 'admin' ? (
+              <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-16">
+                {adminDashboardNode}
+              </div>
+            ) : mobileProductionTab !== null ? (
               <>
-                <div className="px-3 py-2 bg-white dark:bg-[#0F1B2E] border-b border-[#CBD5E1] dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <div className="px-3 py-2 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => setMobileProductionTab(null)}
-                    className="px-2.5 py-1 rounded-lg bg-[#EDF2F7] dark:bg-slate-800 text-[#2A3890] dark:text-[#00BFB2] text-xs font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101A30] text-[#1677FF] dark:text-[#00D5FF] text-xs font-bold cursor-pointer"
                   >
-                    → عودة للمحادثة
+                    {settings.language === 'en' ? '← Back to Chat' : '→ عودة للمحادثة'}
                   </button>
-                  <div className="flex items-center gap-1 p-0.5 bg-[#EDF2F7] dark:bg-slate-800 rounded-lg">
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#101A30] rounded-lg">
                     {(
                       [
-                        { id: 'scenes', label: 'المشاهد' },
-                        { id: 'brand', label: 'الهوية' },
-                        { id: 'voice', label: 'الصوت' },
+                        { id: 'scenes', label: settings.language === 'en' ? 'Scenes' : 'المشاهد' },
+                        { id: 'brand', label: settings.language === 'en' ? 'Brand' : 'الهوية' },
+                        { id: 'voice', label: settings.language === 'en' ? 'Voice' : 'الصوت' },
                       ] as const
                     ).map((t) => (
                       <button
@@ -1730,7 +2446,7 @@ export default function App() {
                         onClick={() => setMobileProductionTab(t.id)}
                         className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
                           mobileProductionTab === t.id
-                            ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
+                            ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -1743,28 +2459,30 @@ export default function App() {
                 <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-24 space-y-3">
                   {mobileProductionTab === 'scenes' && (
                     <>
-                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#E2E8F0] dark:bg-slate-800 rounded-xl">
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200 dark:bg-[#101A30] rounded-xl">
                         <button
                           type="button"
                           onClick={() => setMobileShowDesignEditor(false)}
                           className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                             !mobileShowDesignEditor
-                              ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
-                              : 'text-[#2D3748]/80 dark:text-slate-300'
+                              ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          المشاهد ({project.scenes.length})
+                          {settings.language === 'en'
+                            ? `Scenes (${project.scenes.length})`
+                            : `المشاهد (${project.scenes.length})`}
                         </button>
                         <button
                           type="button"
                           onClick={() => setMobileShowDesignEditor(true)}
                           className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                             mobileShowDesignEditor
-                              ? 'bg-white dark:bg-slate-900 text-[#2A3890] dark:text-[#00BFB2] shadow-xs'
-                              : 'text-[#2D3748]/80 dark:text-slate-300'
+                              ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          تصميم المشهد
+                          {settings.language === 'en' ? 'Scene Design' : 'تصميم المشهد'}
                         </button>
                       </div>
                       {mobileShowDesignEditor ? (
@@ -1813,11 +2531,17 @@ export default function App() {
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-24">
                 <MobileMorePanel
+                  language={settings.language}
+                  isAdmin={isAdmin}
                   sceneCount={project.scenes.length}
                   totalDurationSec={totalDurationSec}
                   aspectRatio={project.brand.aspectRatio}
                   customWidth={project.brand.customWidth}
                   customHeight={project.brand.customHeight}
+                  onOpenHome={() => setWorkspaceView('home')}
+                  onOpenAdmin={() => setWorkspaceView('admin')}
+                  onOpenAuthModal={() => setIsAuthModalOpen(true)}
+                  onOpenProjectsMemory={() => setIsProjectsMemoryOpen(true)}
                   onOpenProductionView={() => setMobileProductionTab('scenes')}
                   onOpenTemplates={() => setIsTemplatesOpen(true)}
                   onOpenStoryboard={() => setIsStoryboardOpen(true)}
@@ -1827,6 +2551,7 @@ export default function App() {
                   }}
                   onOpenReference={() => setIsReferenceOpen(true)}
                   onOpenSettings={() => setIsSettingsOpen(true)}
+                  onOpenShortcuts={() => setIsShortcutsOpen(true)}
                   onOpenHelp={() => setIsHelpOpen(true)}
                   onResetProject={handleResetProject}
                 />
@@ -1834,6 +2559,7 @@ export default function App() {
             )}
           </main>
           <MobileBottomNav
+            language={settings.language}
             activeTab={mobileTab}
             onChangeTab={(tab) => {
               setMobileProductionTab(null);
@@ -1846,7 +2572,11 @@ export default function App() {
 
       {layoutMode === 'tablet' && (
         <main className="flex-1 flex flex-row min-h-0 overflow-hidden">
-          {workspaceView === 'chat' ? (
+          {workspaceView === 'home' ? (
+            homePageNode
+          ) : workspaceView === 'admin' ? (
+            adminDashboardNode
+          ) : workspaceView === 'chat' ? (
             <AIChatWorkspace {...chatWorkspaceProps} />
           ) : workspaceView === 'images' ? (
             imageWorkspaceNode
@@ -1870,6 +2600,24 @@ export default function App() {
           )}
         </main>
       )}
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        language={settings.language}
+        user={cloudAuth.user}
+        accountSummary={cloudAuth.accountSummary}
+        isSigningIn={cloudAuth.isSigningIn}
+        authError={cloudAuth.authError}
+        onClearAuthError={cloudAuth.clearAuthError}
+        onSignInWithGoogle={cloudAuth.signInWithGoogle}
+        onSignInWithEmail={cloudAuth.signInWithEmail}
+        onRegisterWithEmail={cloudAuth.registerWithEmail}
+        onSendPasswordReset={cloudAuth.sendPasswordReset}
+        onSignOut={cloudAuth.signOutUser}
+        onDeleteAccount={cloudAuth.deleteUserAccount}
+        onOpenAdminDashboard={() => setWorkspaceView('admin')}
+      />
 
       <StoryboardModal
         isOpen={isStoryboardOpen}
@@ -1908,6 +2656,8 @@ export default function App() {
         onUpdateSettings={handleUpdateSettings}
         models={models}
         isCloudSignedIn={Boolean(cloudAuth.user)}
+        isAdmin={isAdmin}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onClearTemporaryChats={handleClearTemporaryChats}
         onClearCachedAssets={handleClearCachedAssets}
       />
@@ -1915,7 +2665,31 @@ export default function App() {
       <HelpSupportModal
         isOpen={isHelpOpen}
         onClose={() => setIsHelpOpen(false)}
+        language={settings.language}
+        onOpenShortcuts={() => setIsShortcutsOpen(true)}
       />
+
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+        language={settings.language}
+        shortcutsEnabled={shortcutsEnabled}
+        onToggleShortcutsEnabled={setShortcutsEnabled}
+      />
+
+      {shortcutToast && (
+        <div
+          data-testid="shortcut-feedback-toast"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#101A30]/95 shadow-lg flex items-center gap-2.5 text-xs font-bold text-[#080D19] dark:text-[#F5F8FF]"
+        >
+          <span>{shortcutToast.label}</span>
+          <span dir="ltr" className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#080D19] border border-slate-300 dark:border-slate-600 text-[11px] font-mono-tabular text-[#1677FF] dark:text-[#00D5FF]">
+            {shortcutToast.keys.join(' + ')}
+          </span>
+        </div>
+      )}
 
       <CloudProjectsModal
         isOpen={isCloudProjectsOpen}
@@ -1936,6 +2710,189 @@ export default function App() {
         onSetActiveCloudProjectId={setActiveCloudProjectId}
         onCreateNewProject={handleResetProject}
         onNotify={pushNotification}
+      />
+
+      <ProjectsMemoryModal
+        isOpen={isProjectsMemoryOpen}
+        onClose={() => setIsProjectsMemoryOpen(false)}
+        language={settings.language}
+        user={cloudAuth.user}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        models={models}
+        aiProjects={aiProjects}
+        activeAIProjectId={activeAIProjectId}
+        onSelectAIProject={(id) => {
+          setActiveAIProjectId(id);
+          const selected = aiProjects.find((p) => p.id === id);
+          if (selected?.defaultModelId) {
+            handleChangeModel(selected.defaultModelId);
+          }
+        }}
+        onCreateAIProject={async (input) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) throw new Error('يرجى تسجيل الدخول أولاً.');
+          const res = await fetch('/api/ai-projects', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(input),
+          });
+          const data = await safeParseJsonResponse<{ project?: AIProjectRecord; error?: string }>(res);
+          if (!res.ok || !data.project) throw new Error(data.error || 'تعذر إنشاء المشروع.');
+          setAiProjects((prev) => [data.project!, ...prev]);
+          setActiveAIProjectId(data.project.id);
+        }}
+        onUpdateAIProject={async (id, patch) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(`/api/ai-projects/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(patch),
+          });
+          const data = await safeParseJsonResponse<{ project?: AIProjectRecord; error?: string }>(res);
+          if (!res.ok || !data.project) throw new Error(data.error || 'تعذر تحديث المشروع.');
+          setAiProjects((prev) => prev.map((p) => (p.id === id ? data.project! : p)));
+        }}
+        onDeleteAIProject={async (id) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(`/api/ai-projects/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            setAiProjects((prev) => prev.filter((p) => p.id !== id));
+            if (activeAIProjectId === id) setActiveAIProjectId(null);
+          }
+        }}
+        memories={memories}
+        memoryEnabled={settings.memoryEnabled}
+        onToggleGlobalMemory={(enabled) => handleUpdateSettings({ memoryEnabled: enabled })}
+        onCreateMemory={async (content, category) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) throw new Error('يرجى تسجيل الدخول أولاً.');
+          const res = await fetch('/api/memories', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ content, category }),
+          });
+          const data = await safeParseJsonResponse<{ memory?: UserMemoryRecord; error?: string }>(res);
+          if (!res.ok || !data.memory) throw new Error(data.error || 'تعذر حفظ الذاكرة.');
+          setMemories((prev) => [data.memory!, ...prev]);
+        }}
+        onToggleMemoryItem={async (id, isEnabled) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ isEnabled }),
+          });
+          const data = await safeParseJsonResponse<{ memory?: UserMemoryRecord }>(res);
+          if (res.ok && data.memory) {
+            setMemories((prev) => prev.map((m) => (m.id === id ? data.memory! : m)));
+          }
+        }}
+        onDeleteMemoryItem={async (id) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            setMemories((prev) => prev.filter((m) => m.id !== id));
+          }
+        }}
+        userFiles={userFiles}
+        activeProjectFiles={activeProjectFiles}
+        onUploadKnowledgeFile={async (input) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) throw new Error('يرجى تسجيل الدخول أولاً.');
+          const res = await fetch('/api/files', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(input),
+          });
+          const data = await safeParseJsonResponse<{ file?: UserFileRecord; error?: string }>(res);
+          if (!res.ok || !data.file) throw new Error(data.error || 'تعذر رفع الملف.');
+          setUserFiles((prev) => [data.file!, ...prev]);
+          if (activeAIProjectId) {
+            const attachRes = await fetch(
+              `/api/ai-projects/${encodeURIComponent(activeAIProjectId)}/files`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ fileId: data.file.id }),
+              }
+            );
+            if (attachRes.ok) {
+              const attachData = await safeParseJsonResponse<{ files?: UserFileRecord[] }>(attachRes);
+              if (Array.isArray(attachData.files)) setActiveProjectFiles(attachData.files);
+            }
+          }
+        }}
+        onDeleteKnowledgeFile={async (fileId) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            setUserFiles((prev) => prev.filter((f) => f.id !== fileId));
+            setActiveProjectFiles((prev) => prev.filter((f) => f.id !== fileId));
+          }
+        }}
+        onAttachFileToProject={async (projectId, fileId) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) throw new Error('يرجى تسجيل الدخول أولاً.');
+          const res = await fetch(`/api/ai-projects/${encodeURIComponent(projectId)}/files`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ fileId }),
+          });
+          const data = await safeParseJsonResponse<{ files?: UserFileRecord[]; error?: string }>(res);
+          if (!res.ok || !data.files) throw new Error(data.error || 'تعذر ربط الملف.');
+          if (projectId === activeAIProjectId) {
+            setActiveProjectFiles(data.files);
+          }
+        }}
+        onDetachFileFromProject={async (projectId, fileId) => {
+          const token = await cloudAuth.getIdToken();
+          if (!token) return;
+          const res = await fetch(
+            `/api/ai-projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            }
+          );
+          if (res.ok && projectId === activeAIProjectId) {
+            setActiveProjectFiles((prev) => prev.filter((f) => f.id !== fileId));
+          }
+        }}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-export function parseJsonResponseText<T extends Record<string, unknown>>(
+export function parseJsonResponseText<T extends object>(
   rawText: string,
   status: number
 ): T {
@@ -32,7 +32,7 @@ export function parseJsonResponseText<T extends Record<string, unknown>>(
   }
 }
 
-export async function safeParseJsonResponse<T extends Record<string, unknown>>(
+export async function safeParseJsonResponse<T extends object>(
   res: Response
 ): Promise<T> {
   const rawText = await res.text();

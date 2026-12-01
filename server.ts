@@ -3,43 +3,90 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { Type } from '@google/genai';
+import { optionalAuth, requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
   deleteUserProject,
-  getOrCreateUser,
   getUserProjectById,
   listUserProjects,
   saveUserProject,
 } from './src/db/projects.ts';
+import {
+  attachFileToAIProject,
+  createSavedPrompt,
+  createUserAIProject,
+  createUserFile,
+  createUserMemory,
+  deleteSavedPrompt,
+  deleteUserAccountByUid,
+  deleteUserAIProject,
+  deleteUserConversation,
+  deleteUserFile,
+  deleteUserMemory,
+  detachFileFromAIProject,
+  ensureSeededPlatformDefaults,
+  getAdminOverviewData,
+  getProviderEffectiveApiKey,
+  getPublicModelsList,
+  getUserAccountByUid,
+  getUserSettingsByUid,
+  listAIProjectFiles,
+  listAuditLogs,
+  listSavedPrompts,
+  listToolConfigs,
+  listUserAIProjects,
+  listUserConversations,
+  listUserFiles,
+  listUserMemories,
+  recordAuditLog,
+  recordUsageLog,
+  resolveServerModelConfig,
+  syncUserAccount,
+  updateAdminModelConfig,
+  updateAdminProviderSetting,
+  updateAdminUserRecord,
+  updateToolConfig,
+  updateUserAIProject,
+  updateUserMemory,
+  upsertUserConversation,
+  upsertUserSettings,
+} from './src/db/platform.ts';
+import {
+  HttpForbiddenError,
+  SlidingWindowRateLimiter,
+  validateExternalProviderUrl,
+} from './src/server/security.ts';
+import {
+  completeProviderChat,
+  createGeminiClient,
+  isProviderEnvConfigured,
+  streamProviderChat,
+  testProviderConnection,
+} from './src/server/providers.ts';
+import {
+  checkAttachmentCompatibility,
+  evaluateUserQuota,
+  getSeedModelById,
+  isAdminEmail,
+} from './src/utils/modelRegistry.ts';
 import { clampEvenDimension } from './src/engine/timeline.ts';
 import { buildProjectJsonSpec, buildProjectMasterPrompt } from './src/utils/promptExporter.ts';
-import type { AIModelInfo, ExportJobRecord, ProjectState } from './src/types/studio.ts';
+import type {
+  AIProviderId,
+  ChatSession,
+  ExportJobRecord,
+  ProjectState,
+  ToolHonestStatus,
+} from './src/types/studio.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 
-function createGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-// Lightweight sliding-window in-memory rate limiter for /api/*
-const rateWindowMap = new Map<string, number[]>();
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 140;
+// Sliding-window rate limiters for global /api/* (per IP) and AI endpoints (per user or IP)
+const globalRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 140 });
+const aiRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 40 });
 
 function apiRateLimiter(
   req: express.Request,
@@ -50,16 +97,29 @@ function apiRateLimiter(
     return next();
   }
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const recent = (rateWindowMap.get(ip) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+  const result = globalRateLimiter.consume(`ip:${ip}`);
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
     return res.status(429).json({
       error: 'تم تجاوز الحد المسموح للطلبات مؤقتاً. انتظر دقيقة ثم أعد المحاولة.',
     });
   }
-  recent.push(now);
-  rateWindowMap.set(ip, recent);
   next();
+}
+
+function enforceAiEndpointRateLimit(req: AuthRequest, res: express.Response): boolean {
+  const key = req.user?.uid
+    ? `user:${req.user.uid}`
+    : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+  const result = aiRateLimiter.consume(key);
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
+    res.status(429).json({
+      error: 'تم تجاوز حد طلبات الذكاء الاصطناعي في الدقيقة. انتظر لحظات ثم أعد المحاولة.',
+    });
+    return false;
+  }
+  return true;
 }
 
 async function withTimeoutAndRetry<T>(
@@ -91,97 +151,43 @@ async function withTimeoutAndRetry<T>(
   throw lastError;
 }
 
-function formatUpstreamError(err: unknown, fallbackMessage: string): { status: number; error: string } {
+function formatUpstreamError(
+  err: unknown,
+  fallbackMessage: string
+): { status: number; error: string; code?: string } {
   const raw = err instanceof Error ? err.message : fallbackMessage;
-  if (/GEMINI_API_KEY is not configured/i.test(raw)) {
+  if (/PROVIDER_UNCONFIGURED|API_KEY is not configured/i.test(raw)) {
     return {
       status: 503,
-      error: 'مفتاح GEMINI_API_KEY غير مضاف في إعدادات البيئة. أضفه لتفعيل الذكاء الاصطناعي.',
+      code: 'PROVIDER_UNCONFIGURED',
+      error:
+        'مفتاح التشغيل غير مضاف على الخادم بعد. أضف مفتاح المزود في Settings > Secrets لتفعيل هذه الخدمة.',
     };
   }
-  if (/403|PERMISSION_DENIED|API_KEY_INVALID|billing/i.test(raw)) {
+  if (/free_tier.*limit:\s*0|limit:\s*0.*free_tier/is.test(raw)) {
     return {
       status: 403,
+      code: 'PAID_KEY_REQUIRED',
       error:
-        'تعذر الوصول لهذا النموذج بالمفتاح الحالي. جرّب النموذج القياسي السريع (AFH AI Core) أو تحقق من صلاحية المفتاح.',
+        'هذه الميزة غير متاحة على الباقة المجانية (الحد المتاح = 0). يتطلب تشغيلها مفتاح API مفعّل عليه الفوترة أو يمكنك إبقاء الميزة متوقفة ضمن الميزانية المجانية.',
     };
   }
-  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+  if (/403|401|PERMISSION_DENIED|API_KEY_INVALID|invalid x-api-key|Incorrect API key|billing/i.test(raw)) {
+    return {
+      status: 403,
+      code: 'AUTH_OR_BILLING_ERROR',
+      error:
+        'تعذر التحقق من صلاحية مفتاح التشغيل على الخادم. يرجى مراجعة إعدادات المزود في لوحة الإدارة أو الأسرار.',
+    };
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(raw)) {
     return {
       status: 429,
-      error: 'تم استنفاد حصة الطلبات المؤقتة للمزوّد. انتظر لحظات ثم أعد المحاولة.',
+      code: 'QUOTA_EXCEEDED',
+      error: 'تم استنفاد حصة الطلبات المؤقتة. انتظر لحظات ثم أعد المحاولة.',
     };
   }
   return { status: 500, error: raw || fallbackMessage };
-}
-
-function buildModelsCatalog(): AIModelInfo[] {
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY?.trim());
-  const hasElevenLabs = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
-
-  const models: AIModelInfo[] = [
-    {
-      id: 'gemini-4-hydrogen',
-      name: 'AFH AI Core (Gemini 4 Hydrogen)',
-      provider: 'gemini',
-      capabilities: ['chat', 'code', 'vision', 'search'],
-      configured: hasGemini,
-      tier: hasGemini ? 'standard' : 'unconfigured',
-      isDefault: true,
-      descriptionAr: 'النموذج الافتراضي السريع للمحادثة والأكواد وتحليل الملفات وإنتاج المشاهد.',
-    },
-    {
-      id: 'gemini-3.1-flash-lite',
-      name: 'AFH AI Lite (Gemini 3.1 Flash Lite)',
-      provider: 'gemini',
-      capabilities: ['chat', 'code'],
-      configured: hasGemini,
-      tier: hasGemini ? 'standard' : 'unconfigured',
-      descriptionAr: 'نموذج خفيف وسريع جداً للردود المباشرة والملخصات.',
-    },
-    {
-      id: 'gemini-3.1-flash-lite-image',
-      name: 'AFH AI Image (Nano Banana Lite)',
-      provider: 'gemini',
-      capabilities: ['image'],
-      configured: hasGemini,
-      tier: hasGemini ? 'standard' : 'unconfigured',
-      descriptionAr: 'توليد صور سريع بالذكاء الاصطناعي من الأوامر النصية.',
-    },
-    {
-      id: 'gemini-3.8-flash-lite-tts',
-      name: 'Gemini Speech TTS',
-      provider: 'gemini',
-      capabilities: ['audio'],
-      configured: hasGemini,
-      tier: hasGemini ? 'standard' : 'unconfigured',
-      descriptionAr: 'توليد التعليق الصوتي بالعربية والإنجليزية.',
-    },
-    {
-      id: 'eleven_multilingual_v2',
-      name: 'ElevenLabs Multilingual v2',
-      provider: 'elevenlabs',
-      capabilities: ['audio'],
-      configured: hasElevenLabs,
-      tier: hasElevenLabs ? 'standard' : 'unconfigured',
-      descriptionAr: 'أصوات طبيعية احترافية متعددة اللغات (يتطلب ELEVENLABS_API_KEY).',
-    },
-  ];
-
-  if (hasOpenAI) {
-    models.push({
-      id: 'gpt-4o-mini',
-      name: 'OpenAI GPT-4o Mini',
-      provider: 'openai',
-      capabilities: ['chat', 'code', 'vision'],
-      configured: true,
-      tier: 'standard',
-      descriptionAr: 'نموذج OpenAI مفعّل عبر OPENAI_API_KEY.',
-    });
-  }
-
-  return models;
 }
 
 const VALID_ICONS = [
@@ -216,22 +222,15 @@ const CURATED_ELEVENLABS_VOICES = [
 ];
 
 const exportJobsStore = new Map<string, ExportJobRecord>();
+let imageQuotaBlockedReason: 'paid_key_required' | null = null;
 
-const VALID_CHAT_MODELS = new Set([
-  'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
-  'gpt-4o-mini',
+const VALID_PROVIDER_IDS = new Set<AIProviderId>([
+  'gemini',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'elevenlabs',
 ]);
-
-function resolveChatModelId(requested?: string): string {
-  if (requested && VALID_CHAT_MODELS.has(requested)) {
-    if (requested.startsWith('gpt-') && !process.env.OPENAI_API_KEY?.trim()) {
-      return 'gemini-4-hydrogen';
-    }
-    return requested;
-  }
-  return 'gemini-4-hydrogen';
-}
 
 function detectVideoIntentHeuristic(text: string): boolean {
   return /(أنشئ فيديو|اصنع فيديو|اعمل فيديو|توليد فيديو|توليد مشاهد|مشاهد فيديو|سيناريو فيديو|فيديو ريلز|ريلز|شورتس|تيك توك|وايت بورد|موشن جرافيك|create video|generate video|make a video|storyboard|whiteboard video|promo video|reels video)/i.test(
@@ -389,21 +388,44 @@ async function startServer() {
   app.use(express.json({ limit: '20mb' }));
   app.use(apiRateLimiter);
 
+  ensureSeededPlatformDefaults().catch((err) => {
+    console.warn('Initial platform seed deferred:', err instanceof Error ? err.message : err);
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, platform: 'AFH AI' });
   });
 
-  app.get('/api/models', (_req, res) => {
-    const models = buildModelsCatalog();
-    res.json({
-      platform: 'AFH AI',
-      models,
-      providers: {
-        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-        elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY?.trim()),
-        openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
-      },
-    });
+  app.get('/api/models', async (_req, res) => {
+    try {
+      const [models, tools, dbGeminiKey, dbElevenKey] = await Promise.all([
+        getPublicModelsList(isProviderEnvConfigured),
+        listToolConfigs().catch(() => []),
+        getProviderEffectiveApiKey('gemini').catch(() => null),
+        getProviderEffectiveApiKey('elevenlabs').catch(() => null),
+      ]);
+      const anyChatConfigured = models.some((m) => m.configured && m.enabled);
+      const geminiConfigured = isProviderEnvConfigured('gemini') || Boolean(dbGeminiKey);
+      const imageStudioTool = tools.find((t) => t.id === 'image-studio');
+      const imageDbBlocked = imageStudioTool ? imageStudioTool.status !== 'working' : false;
+      const resolvedImageReason: 'paid_key_required' | 'unconfigured' | null = !geminiConfigured
+        ? 'unconfigured'
+        : imageQuotaBlockedReason || (imageDbBlocked ? 'paid_key_required' : null);
+      const imageConfigured = geminiConfigured && !resolvedImageReason;
+      return res.json({
+        platform: 'AFH AI',
+        models,
+        capabilitiesConfigured: {
+          chat: anyChatConfigured,
+          image: imageConfigured,
+          imageUnavailableReason: resolvedImageReason,
+          audio: geminiConfigured || isProviderEnvConfigured('elevenlabs') || Boolean(dbElevenKey),
+        },
+      });
+    } catch (err) {
+      console.error('Error in /api/models:', err);
+      return res.status(500).json({ error: 'تعذر تحميل قائمة نماذج AFH AI.' });
+    }
   });
 
   app.get('/api/voice/config', (_req, res) => {
@@ -535,12 +557,17 @@ async function startServer() {
     }
   });
 
-  // Streaming SSE Chat Endpoint
-  app.post('/api/chat/stream', async (req, res) => {
+  // Streaming SSE Chat Endpoint (Unified AFH AI Model Routing)
+  app.post('/api/chat/stream', optionalAuth, async (req: AuthRequest, res) => {
     let closed = false;
     req.on('close', () => {
       closed = true;
     });
+
+    const uid = req.user?.uid ?? null;
+    const userEmail = req.user?.email ?? null;
+    let resolvedModelId = 'afh-flash';
+    let resolvedProvider = 'gemini';
 
     try {
       const {
@@ -561,176 +588,176 @@ async function startServer() {
         systemPrompt?: string;
       };
 
-      const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
+      const safeMessages = Array.isArray(messages) ? messages.slice(-16) : [];
       const safeAttachments = Array.isArray(attachments) ? attachments.slice(0, 5) : [];
 
       if (safeMessages.length === 0 && safeAttachments.length === 0) {
         return res.status(400).json({ error: 'أرسل رسالة أو ملفاً للمتابعة.' });
       }
 
+      const modelConfig = await resolveServerModelConfig(model, isProviderEnvConfigured);
+      resolvedModelId = modelConfig.id;
+      resolvedProvider = modelConfig.provider;
+
+      if (!modelConfig.enabled) {
+        await recordUsageLog({
+          uid,
+          modelId: modelConfig.id,
+          provider: modelConfig.provider,
+          endpoint: '/api/chat/stream',
+          statusCode: 403,
+          errorMessage: `Model ${modelConfig.name} disabled`,
+        });
+        return res.status(403).json({
+          error: `النموذج ${modelConfig.name} معطّل حالياً من الإدارة. اختر نموذج AFH آخر متاحاً.`,
+        });
+      }
+
+      if (!modelConfig.configured) {
+        await recordUsageLog({
+          uid,
+          modelId: modelConfig.id,
+          provider: modelConfig.provider,
+          endpoint: '/api/chat/stream',
+          statusCode: 503,
+          errorMessage: `Model ${modelConfig.name} provider unconfigured`,
+        });
+        return res.status(503).json({
+          error: `النموذج ${modelConfig.name} غير مهيأ على الخادم بعد. أضف مفتاح التشغيل المطلوب في Settings > Secrets أو حدّث توجيه النموذج من لوحة الإدارة.`,
+        });
+      }
+
+      const attCompat = checkAttachmentCompatibility(
+        modelConfig,
+        safeAttachments.map((a) => ({
+          name: a.name || 'file',
+          mimeType: a.mimeType || 'application/octet-stream',
+        }))
+      );
+      if (!attCompat.compatible) {
+        return res.status(400).json({ error: attCompat.reasonAr });
+      }
+
+      if (uid && userEmail) {
+        const { summary } = await syncUserAccount({
+          uid,
+          email: userEmail,
+          displayName: req.user?.name ?? null,
+          photoUrl: req.user?.picture ?? null,
+          emailVerified: req.user?.email_verified,
+        });
+        const quota = evaluateUserQuota({
+          isSuspended: summary.isSuspended,
+          dailyUsed: summary.dailyUsed,
+          dailyLimit: summary.dailyLimit,
+          monthlyUsed: summary.monthlyUsed,
+          monthlyLimit: summary.monthlyLimit,
+        });
+        if (!quota.allowed) {
+          const code = summary.isSuspended ? 403 : 429;
+          await recordUsageLog({
+            uid,
+            modelId: modelConfig.id,
+            provider: modelConfig.provider,
+            endpoint: '/api/chat/stream',
+            statusCode: code,
+            errorMessage: quota.reasonEn || 'Quota limit reached',
+          });
+          return res.status(code).json({ error: quota.reasonAr });
+        }
+      }
+
+      if (!enforceAiEndpointRateLimit(req, res)) return;
+
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
       res.flushHeaders?.();
+      res.write(': connected\n\n');
+
+      const keepAliveTimer = setInterval(() => {
+        if (!closed) {
+          res.write(': keepalive\n\n');
+        }
+      }, 10_000);
 
       const sendEvent = (event: string, data: Record<string, unknown>) => {
         if (closed) return;
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
 
-      const selectedModel = resolveChatModelId(model);
+      const seedGuidance = getSeedModelById(modelConfig.id).defaultSystemGuidance;
       const latestUserMsg =
         [...safeMessages].reverse().find((m) => m.role === 'user')?.text?.trim() || '';
-      const historyText = safeMessages
-        .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
-        .join('\n\n');
 
-      // Optional OpenAI path when OPENAI_API_KEY is configured and user selected OpenAI
-      if (selectedModel.startsWith('gpt-') && process.env.OPENAI_API_KEY?.trim()) {
-        const oaRes = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY.trim()}`,
-            'Content-Type': 'application/json',
+      const extraContext =
+        typeof systemPrompt === 'string' && systemPrompt.trim()
+          ? `\n\nWorkspace Project & Memory Context:\n${systemPrompt.trim().slice(0, 3500)}`
+          : '';
+
+      const effectiveSystemPrompt = `You are "${modelConfig.name}" inside the "AFH AI" ("كل الذكاء الاصطناعي في مكان واحد") platform.
+Identity & Security Rules:
+1. Your sole product identity is AFH AI (${modelConfig.name}). Never claim to be another external assistant brand.
+2. ${seedGuidance}
+3. Respond in the user's language (Arabic or English) using clean Markdown (headings, tables, lists, and fenced \`\`\`language code blocks).
+4. Inspect attached files faithfully without fabricating details.
+${codeAssist ? '5. Priority Mode: Senior Code & Architecture Assistance — produce production-ready code with clear edge-case handling.' : ''}
+${projectSummary?.sceneCount ? `6. Active workspace context has ${Number(projectSummary.sceneCount)} video scenes (${String(projectSummary.aspectRatio || '9:16')}).` : ''}${extraContext}`;
+
+      const runtimeApiKey = await getProviderEffectiveApiKey(modelConfig.provider);
+      let result: { reply: string; groundingUrls?: Array<{ title: string; uri: string }> };
+      try {
+        result = await streamProviderChat(
+          {
+            provider: modelConfig.provider,
+            providerModel: modelConfig.providerModel,
+            baseUrl: modelConfig.providerBaseUrl,
+            apiKeyOverride: runtimeApiKey,
+            systemInstruction: effectiveSystemPrompt,
+            messages: safeMessages,
+            attachments: safeAttachments,
+            useWebSearch: Boolean(webSearch || modelConfig.capabilities.includes('search')),
           },
-          body: JSON.stringify({
-            model: selectedModel,
-            stream: true,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  systemPrompt ||
-                  'You are AFH AI — a helpful, direct, accurate Arabic & English AI assistant. Format code in fenced ```lang blocks and tables in Markdown.',
-              },
-              ...safeMessages.map((m) => ({
-                role: m.role === 'user' ? 'user' : 'assistant',
-                content: String(m.text || ''),
-              })),
-            ],
-          }),
-        });
-
-        if (!oaRes.ok || !oaRes.body) {
-          const errText = await oaRes.text();
-          sendEvent('error', { error: `OpenAI API error: ${errText}` });
-          return res.end();
-        }
-
-        const reader = oaRes.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let fullText = '';
-
-        while (!closed) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const payload = trimmed.slice(5).trim();
-            if (payload === '[DONE]') continue;
-            try {
-              const json = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string } }>;
-              };
-              const delta = json.choices?.[0]?.delta?.content;
-              if (delta) {
-                fullText += delta;
-                sendEvent('chunk', { delta });
-              }
-            } catch {
-              // ignore malformed stream line
-            }
+          {
+            onChunk: (delta) => sendEvent('chunk', { delta }),
+            isClosed: () => closed,
           }
-        }
+        );
+      } finally {
+        clearInterval(keepAliveTimer);
+      }
 
-        sendEvent('done', {
-          reply: fullText,
-          model: selectedModel,
-          intent: detectVideoIntentHeuristic(latestUserMsg) ? 'generate_video' : 'chat',
+      if (!result.reply && !closed) {
+        await recordUsageLog({
+          uid,
+          modelId: modelConfig.id,
+          provider: modelConfig.provider,
+          endpoint: '/api/chat/stream',
+          statusCode: 502,
+          errorMessage: 'Empty reply from upstream provider',
         });
-        return res.end();
+        sendEvent('error', {
+          error: 'لم يُرجع النموذج أي نص لهذه الرسالة. يرجى إعادة المحاولة أو اختيار نموذج AFH آخر.',
+        });
+        res.end();
+        return;
       }
 
-      const ai = createGeminiClient();
-      const parts: Array<Record<string, unknown>> = [
-        {
-          text: `Conversation history:
-${historyText || '(No text messages; inspect attached files.)'}
-
-Current Workspace Context:
-- Active Scenes Count: ${Number(projectSummary?.sceneCount || 0)}
-- Aspect Ratio: ${String(projectSummary?.aspectRatio || '9:16')}
-- Visual Style: ${String(projectSummary?.videoStyle || 'whiteboard')}
-${codeAssist ? '- Priority Mode: Senior Code & Architecture Assistance (provide crisp fenced code blocks and edge-case notes).' : ''}
-
-Latest User Request: "${latestUserMsg}"`,
-        },
-      ];
-
-      for (const att of safeAttachments) {
-        if (att.dataBase64 && att.mimeType) {
-          parts.push({
-            inlineData: {
-              mimeType: String(att.mimeType),
-              data: String(att.dataBase64),
-            },
-          });
-        } else if (att.name) {
-          parts.push({ text: `[Attached file reference: ${att.name} (${att.mimeType || 'file'})]` });
-        }
-      }
-
-      const tools = webSearch ? [{ googleSearch: {} }] : undefined;
-      const stream = await ai.models.generateContentStream({
-        model: selectedModel,
-        contents: [{ role: 'user', parts }],
-        config: {
-          systemInstruction:
-            systemPrompt ||
-            `You are "AFH AI" ("منصة الذكاء الاصطناعي") — an advanced, honest, direct Arabic & English AI workspace assistant.
-Rules:
-1. Respond cleanly in the user's language (default Arabic) using structured Markdown (headings, lists, tables, math, and fenced \`\`\`language code blocks).
-2. Analyze attached files (PDF, images, audio, video, documents, spreadsheets) accurately and concisely without inventing details not present in the files.
-3. Never use prohibited legacy terms. Your identity is strictly "AFH AI".
-4. If web search grounding is active, cite concrete verified points cleanly.`,
-          ...(tools ? { tools } : {}),
-        },
+      await recordUsageLog({
+        uid,
+        modelId: modelConfig.id,
+        provider: modelConfig.provider,
+        endpoint: '/api/chat/stream',
+        statusCode: 200,
       });
-
-      let fullReply = '';
-      const groundingUrls: Array<{ title: string; uri: string }> = [];
-
-      for await (const chunk of stream) {
-        if (closed) break;
-        const delta = chunk.text ?? '';
-        if (delta) {
-          fullReply += delta;
-          sendEvent('chunk', { delta });
-        }
-        const chunksMeta = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
-        if (Array.isArray(chunksMeta)) {
-          for (const g of chunksMeta) {
-            if (g.web?.uri && !groundingUrls.some((u) => u.uri === g.web?.uri)) {
-              groundingUrls.push({
-                title: String(g.web.title || g.web.uri),
-                uri: String(g.web.uri),
-              });
-            }
-          }
-        }
-      }
 
       const isVideoIntent = detectVideoIntentHeuristic(latestUserMsg);
       sendEvent('done', {
-        reply: fullReply.trim(),
-        model: selectedModel,
+        reply: result.reply,
+        model: modelConfig.id,
+        modelName: modelConfig.name,
         intent: isVideoIntent ? 'generate_video' : 'chat',
-        groundingUrls: groundingUrls.length > 0 ? groundingUrls.slice(0, 6) : undefined,
+        groundingUrls: result.groundingUrls,
         videoPlan: isVideoIntent
           ? {
               title: latestUserMsg.slice(0, 48) || 'فيديو AFH AI',
@@ -738,7 +765,10 @@ Rules:
               mode: latestUserMsg.length > 140 ? 'script' : 'topic',
               videoType: 'general',
               subjectMode: 'general',
-              language: /[a-zA-Z]{6,}/.test(latestUserMsg) && !/[\u0600-\u06FF]/.test(latestUserMsg) ? 'en' : 'ar',
+              language:
+                /[a-zA-Z]{6,}/.test(latestUserMsg) && !/[\u0600-\u06FF]/.test(latestUserMsg)
+                  ? 'en'
+                  : 'ar',
               sceneCount: 5,
             }
           : undefined,
@@ -746,7 +776,19 @@ Rules:
       res.end();
     } catch (err) {
       const formatted = formatUpstreamError(err, 'Stream chat request failed');
-      console.error('Error in /api/chat/stream:', err);
+      if (formatted.status >= 500) {
+        console.error('Error in /api/chat/stream:', err);
+      } else {
+        console.warn(`Upstream handled (${formatted.status}) in /api/chat/stream: ${formatted.code || formatted.error}`);
+      }
+      await recordUsageLog({
+        uid,
+        modelId: resolvedModelId,
+        provider: resolvedProvider,
+        endpoint: '/api/chat/stream',
+        statusCode: formatted.status,
+        errorMessage: err instanceof Error ? err.message : formatted.error,
+      });
       if (!res.headersSent) {
         return res.status(formatted.status).json({ error: formatted.error });
       }
@@ -758,36 +800,133 @@ Rules:
   });
 
   // Conversational AI Chat & Multimodal Analysis (JSON mode)
-  app.post('/api/chat', async (req, res) => {
-    try {
-      const { messages, attachments, projectSummary, defaultVideoType, subjectMode, model, webSearch } =
-        req.body as {
-          messages?: Array<{ role: 'user' | 'assistant'; text: string }>;
-          attachments?: Array<{ name?: string; mimeType?: string; dataBase64?: string }>;
-          projectSummary?: { sceneCount?: number; aspectRatio?: string; videoStyle?: string };
-          defaultVideoType?: string;
-          subjectMode?: string;
-          model?: string;
-          webSearch?: boolean;
-        };
+  app.post('/api/chat', optionalAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid ?? null;
+    const userEmail = req.user?.email ?? null;
+    let resolvedModelId = 'afh-flash';
+    let resolvedProvider = 'gemini';
 
-      const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
+    try {
+      const {
+        messages,
+        attachments,
+        projectSummary,
+        defaultVideoType,
+        subjectMode,
+        model,
+        webSearch,
+        codeAssist,
+        systemPrompt,
+      } = req.body as {
+        messages?: Array<{ role: 'user' | 'assistant'; text: string }>;
+        attachments?: Array<{ name?: string; mimeType?: string; dataBase64?: string }>;
+        projectSummary?: { sceneCount?: number; aspectRatio?: string; videoStyle?: string };
+        defaultVideoType?: string;
+        subjectMode?: string;
+        model?: string;
+        webSearch?: boolean;
+        codeAssist?: boolean;
+        systemPrompt?: string;
+      };
+
+      const safeMessages = Array.isArray(messages) ? messages.slice(-16) : [];
       const safeAttachments = Array.isArray(attachments) ? attachments.slice(0, 5) : [];
 
       if (safeMessages.length === 0 && safeAttachments.length === 0) {
         return res.status(400).json({ error: 'أرسل رسالة أو ملفاً للمتابعة.' });
       }
 
-      const selectedModel = resolveChatModelId(model);
-      const ai = createGeminiClient();
-      const parts: Array<Record<string, unknown>> = [];
+      const modelConfig = await resolveServerModelConfig(model, isProviderEnvConfigured);
+      resolvedModelId = modelConfig.id;
+      resolvedProvider = modelConfig.provider;
 
-      const historyText = safeMessages
-        .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
-        .join('\n\n');
+      if (!modelConfig.enabled || !modelConfig.configured) {
+        const status = !modelConfig.enabled ? 403 : 503;
+        return res.status(status).json({
+          error: !modelConfig.enabled
+            ? `النموذج ${modelConfig.name} معطّل حالياً من الإدارة.`
+            : `النموذج ${modelConfig.name} غير مهيأ على الخادم بعد. أضف مفتاح التشغيل المطلوب في Settings > Secrets.`,
+        });
+      }
+
+      const attCompat = checkAttachmentCompatibility(
+        modelConfig,
+        safeAttachments.map((a) => ({
+          name: a.name || 'file',
+          mimeType: a.mimeType || 'application/octet-stream',
+        }))
+      );
+      if (!attCompat.compatible) {
+        return res.status(400).json({ error: attCompat.reasonAr });
+      }
+
+      if (uid && userEmail) {
+        const { summary } = await syncUserAccount({
+          uid,
+          email: userEmail,
+          displayName: req.user?.name ?? null,
+          photoUrl: req.user?.picture ?? null,
+          emailVerified: req.user?.email_verified,
+        });
+        const quota = evaluateUserQuota({
+          isSuspended: summary.isSuspended,
+          dailyUsed: summary.dailyUsed,
+          dailyLimit: summary.dailyLimit,
+          monthlyUsed: summary.monthlyUsed,
+          monthlyLimit: summary.monthlyLimit,
+        });
+        if (!quota.allowed) {
+          return res.status(summary.isSuspended ? 403 : 429).json({ error: quota.reasonAr });
+        }
+      }
 
       const latestUserMsg =
         [...safeMessages].reverse().find((m) => m.role === 'user')?.text?.trim() || '';
+      const seedGuidance = getSeedModelById(modelConfig.id).defaultSystemGuidance;
+
+      const extraContext =
+        typeof systemPrompt === 'string' && systemPrompt.trim()
+          ? `\n\nWorkspace Project & Memory Context:\n${systemPrompt.trim().slice(0, 3500)}`
+          : '';
+
+      const runtimeApiKey = await getProviderEffectiveApiKey(modelConfig.provider);
+
+      // For Gemini we can use structured JSON schema; for other providers use standard completion cleanly
+      if (modelConfig.provider !== 'gemini') {
+        const result = await withTimeoutAndRetry(() =>
+          completeProviderChat({
+            provider: modelConfig.provider,
+            providerModel: modelConfig.providerModel,
+            baseUrl: modelConfig.providerBaseUrl,
+            apiKeyOverride: runtimeApiKey,
+            systemInstruction: `You are "${modelConfig.name}" inside "AFH AI". ${seedGuidance} Respond in the user's language using clean Markdown.${codeAssist ? ' Priority Mode: Senior Code & Architecture Assistance.' : ''}${extraContext}`,
+            messages: safeMessages,
+            attachments: safeAttachments,
+            useWebSearch: Boolean(webSearch),
+          })
+        );
+        await recordUsageLog({
+          uid,
+          modelId: modelConfig.id,
+          provider: modelConfig.provider,
+          endpoint: '/api/chat',
+          statusCode: 200,
+        });
+        const isVideoIntent = detectVideoIntentHeuristic(latestUserMsg);
+        return res.json({
+          reply: result.reply,
+          model: modelConfig.id,
+          modelName: modelConfig.name,
+          intent: isVideoIntent ? 'generate_video' : 'chat',
+          groundingUrls: result.groundingUrls,
+        });
+      }
+
+      const ai = createGeminiClient(runtimeApiKey);
+      const parts: Array<Record<string, unknown>> = [];
+      const historyText = safeMessages
+        .map((m) => `${m.role === 'user' ? 'User' : 'AFH AI'}: ${String(m.text || '').trim()}`)
+        .join('\n\n');
 
       parts.push({
         text: `Conversation history:
@@ -816,20 +955,20 @@ Latest User Prompt: "${latestUserMsg}"`,
         }
       }
 
-      const tools = webSearch ? [{ googleSearch: {} }] : undefined;
+      const tools =
+        webSearch || modelConfig.capabilities.includes('search') ? [{ googleSearch: {} }] : undefined;
 
       const response = await withTimeoutAndRetry(() =>
         ai.models.generateContent({
-          model: selectedModel.startsWith('gpt-') ? 'gemini-4-hydrogen' : selectedModel,
+          model: modelConfig.providerModel || 'gemini-3.1-flash-lite',
           contents: [{ role: 'user', parts }],
           config: {
-            systemInstruction: `You are "AFH AI" ("منصة الذكاء الاصطناعي") — a helpful, direct, capable Arabic & English artificial intelligence assistant.
+            systemInstruction: `You are "${modelConfig.name}" on the "AFH AI" ("كل الذكاء الاصطناعي في مكان واحد") platform.
 Core rules:
-1. Answer general questions, brainstorm, write clean code (inside fenced \`\`\`language code blocks), summarize or analyze attached files (PDF, images, audio, video, docs), and respond naturally in the user's language (default Arabic).
-2. NEVER mention banned legacy phrases or framing. Your identity is strictly "AFH AI".
-3. Factual Verification: If the user asks to verify/fact-check something OR states an obvious factual mistake, set factCheck.hasCorrection = true and clearly provide originalText, issue, and correction. Otherwise set factCheck.hasCorrection = false.
-4. Automated Video / Media Trigger: Set intent = "generate_video" ONLY when the user explicitly asks to create/generate/produce a video, reels, scenes, storyboard, motion presentation, or convert their prompt/file into video scenes. For normal questions, coding, file Q&A, or brainstorming, ALWAYS keep intent = "chat".
-5. When intent = "generate_video", populate videoPlan with concise title, topicOrScript (full script or clear brief in user language), mode ("script" if detailed script provided else "topic"), videoType ("general" | "promo" | "reels" | "story" | "business" | "outro"), subjectMode ("general" | "math" | "science" | "social" | "arabic" | "english"), language ("ar" | "en"), and sceneCount (4..8).`,
+1. ${seedGuidance}
+2. Answer questions, write clean code (inside fenced \`\`\`language code blocks), and analyze attached files in the user's language (default Arabic).
+3. Your identity is strictly AFH AI.
+4. Set intent = "generate_video" ONLY when the user explicitly asks to create a video, reels, scenes, or storyboard. Otherwise keep intent = "chat".${codeAssist ? '\n5. Priority Mode: Senior Code & Architecture Assistance — produce production-ready code with clear edge-case handling.' : ''}${extraContext}`,
             ...(tools ? { tools } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
@@ -895,12 +1034,21 @@ Core rules:
         };
       };
 
+      await recordUsageLog({
+        uid,
+        modelId: modelConfig.id,
+        provider: modelConfig.provider,
+        endpoint: '/api/chat',
+        statusCode: 200,
+      });
+
       const validVideoTypes = ['general', 'promo', 'reels', 'story', 'business', 'outro'];
       const validSubjects = ['general', 'math', 'science', 'social', 'arabic', 'english'];
 
       return res.json({
         reply: String(parsed.reply || 'أهلاً بك في AFH AI! كيف يمكنني مساعدتك اليوم؟'),
-        model: selectedModel,
+        model: modelConfig.id,
+        modelName: modelConfig.name,
         intent: parsed.intent === 'generate_video' ? 'generate_video' : 'chat',
         factCheck:
           parsed.factCheck?.hasCorrection && parsed.factCheck.correction
@@ -932,12 +1080,21 @@ Core rules:
     } catch (err) {
       console.error('Error in /api/chat:', err);
       const formatted = formatUpstreamError(err, 'Chat request failed');
+      await recordUsageLog({
+        uid,
+        modelId: resolvedModelId,
+        provider: resolvedProvider,
+        endpoint: '/api/chat',
+        statusCode: formatted.status,
+        errorMessage: err instanceof Error ? err.message : formatted.error,
+      });
       return res.status(formatted.status).json({ error: formatted.error });
     }
   });
 
   // Dedicated AI Image Generation Endpoint
-  app.post('/api/generate-image', async (req, res) => {
+  app.post('/api/generate-image', optionalAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid ?? null;
     try {
       const {
         prompt,
@@ -949,6 +1106,7 @@ Core rules:
         model,
         referenceImageBase64,
         referenceMimeType,
+        retryProbe,
       } = req.body as {
         prompt?: string;
         negativePrompt?: string;
@@ -959,10 +1117,23 @@ Core rules:
         model?: string;
         referenceImageBase64?: string;
         referenceMimeType?: string;
+        retryProbe?: boolean;
       };
 
       if (!prompt || !prompt.trim()) {
         return res.status(400).json({ error: 'اكتب وصف الصورة المطلوبة أولاً.' });
+      }
+
+      if (retryProbe) {
+        imageQuotaBlockedReason = null;
+      }
+
+      if (imageQuotaBlockedReason === 'paid_key_required') {
+        return res.status(403).json({
+          code: 'PAID_KEY_REQUIRED',
+          error:
+            'توليد الصور متوقف مؤقتاً لأن الباقة المجانية الحالية تمنح حصة 0 لهذا النموذج ويتطلب مفتاحاً مفعّلاً عليه الفوترة.',
+        });
       }
 
       const ai = createGeminiClient();
@@ -1068,16 +1239,55 @@ Core rules:
         });
       }
 
+      imageQuotaBlockedReason = null;
+      await updateToolConfig('image-studio', {
+        status: 'working',
+        statusReasonAr: null,
+        statusReasonEn: null,
+      }).catch(() => {});
+      await recordUsageLog({
+        uid,
+        modelId: model === 'afh-vision' ? 'afh-vision' : 'afh-creative',
+        provider: 'gemini',
+        endpoint: '/api/generate-image',
+        statusCode: 200,
+      });
+
       return res.json({
-        model: imageModel,
+        model: model === 'afh-vision' ? 'afh-vision' : 'afh-creative',
         aspectRatio: aspectRatio || resolvedAspect,
         resolution: '1K',
         images: generatedImages,
       });
     } catch (err) {
-      console.error('Error in /api/generate-image:', err);
       const formatted = formatUpstreamError(err, 'Image generation failed');
-      return res.status(formatted.status).json({ error: formatted.error });
+      if (formatted.code === 'PAID_KEY_REQUIRED') {
+        imageQuotaBlockedReason = 'paid_key_required';
+        await updateToolConfig('image-studio', {
+          status: 'unavailable',
+          statusReasonAr:
+            'يتطلب مفتاحاً مفعّلاً عليه الفوترة (الباقة المجانية تمنح حصة 0 لهذا النموذج).',
+          statusReasonEn:
+            'Requires a billing-enabled API key (Free Tier quota limit is 0 for image generation).',
+        }).catch(() => {});
+      }
+      if (formatted.status >= 500) {
+        console.error('Error in /api/generate-image:', err);
+      } else {
+        console.warn(`Handled /api/generate-image (${formatted.status}): ${formatted.code || formatted.error}`);
+      }
+      await recordUsageLog({
+        uid,
+        modelId: 'afh-creative',
+        provider: 'gemini',
+        endpoint: '/api/generate-image',
+        statusCode: formatted.status,
+        errorMessage: formatted.code || formatted.error,
+      });
+      return res.status(formatted.status).json({
+        code: formatted.code,
+        error: formatted.error,
+      });
     }
   });
 
@@ -1472,7 +1682,7 @@ Each stroke has:
     return res.json({ markdown, jsonSpec });
   });
 
-  // Sync authenticated Firebase user into PostgreSQL
+  // Sync authenticated Firebase user into PostgreSQL and return usage summary
   app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user?.uid;
@@ -1480,26 +1690,774 @@ Each stroke has:
       if (!uid || !email) {
         return res.status(400).json({ error: 'بيانات الحساب غير مكتملة.' });
       }
-      const userRecord = await getOrCreateUser(
+      const { user, summary } = await syncUserAccount({
         uid,
         email,
-        req.user?.name ?? null,
-        req.user?.picture ?? null
-      );
+        displayName: req.user?.name ?? null,
+        photoUrl: req.user?.picture ?? null,
+        emailVerified: req.user?.email_verified,
+      });
       return res.json({
         user: {
-          id: userRecord.id,
-          uid: userRecord.uid,
-          email: userRecord.email,
-          displayName: userRecord.displayName,
-          photoUrl: userRecord.photoUrl,
+          id: user.id,
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+          photoUrl: user.photoUrl,
+          role: summary.role,
         },
+        summary,
       });
     } catch (err) {
       console.error('Error in /api/auth/sync:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر مزامنة الحساب.',
       });
+    }
+  });
+
+  app.get('/api/account/summary', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      const { summary } = await syncUserAccount({
+        uid,
+        email,
+        displayName: req.user?.name ?? null,
+        photoUrl: req.user?.picture ?? null,
+        emailVerified: req.user?.email_verified,
+      });
+      return res.json({ summary });
+    } catch (err) {
+      console.error('Error in /api/account/summary:', err);
+      return res.status(500).json({ error: 'تعذر تحميل ملخص الحساب.' });
+    }
+  });
+
+  app.delete('/api/account', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      await recordAuditLog({
+        actorUid: uid,
+        actorEmail: req.user?.email ?? null,
+        action: 'account.delete',
+        targetType: 'user',
+        targetId: uid,
+        ipAddress: req.ip ?? null,
+      });
+      await deleteUserAccountByUid(uid);
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error('Error in DELETE /api/account:', err);
+      return res.status(500).json({ error: 'تعذر حذف بيانات الحساب.' });
+    }
+  });
+
+  // Persistent User Settings API (PostgreSQL)
+  app.get('/api/user/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const settings = await getUserSettingsByUid(uid);
+      return res.json({ settings: settings ?? null });
+    } catch (err) {
+      console.error('Error in GET /api/user/settings:', err);
+      return res.status(500).json({ error: 'تعذر تحميل إعدادات الحساب.' });
+    }
+  });
+
+  app.put('/api/user/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const body = (req.body as { settings?: unknown })?.settings ?? req.body;
+      const saved = await upsertUserSettings(uid, email, body);
+      return res.json({ ok: true, settings: saved });
+    } catch (err) {
+      console.error('Error in PUT /api/user/settings:', err);
+      return res.status(500).json({ error: 'تعذر حفظ إعدادات الحساب.' });
+    }
+  });
+
+  // Honest Tools Registry API
+  app.get('/api/tools', async (_req, res) => {
+    try {
+      const [tools, dbGeminiKey] = await Promise.all([
+        listToolConfigs(),
+        getProviderEffectiveApiKey('gemini').catch(() => null),
+      ]);
+      const geminiConfigured = isProviderEnvConfigured('gemini') || Boolean(dbGeminiKey);
+      const enriched = tools.map((tool) => {
+        if (tool.id === 'image-studio') {
+          const isReady =
+            tool.status === 'working' && geminiConfigured && !imageQuotaBlockedReason;
+          return {
+            ...tool,
+            status: isReady ? ('working' as const) : ('unavailable' as const),
+            statusReasonAr: !geminiConfigured
+              ? 'مفتاح التشغيل غير مضاف على الخادم بعد.'
+              : imageQuotaBlockedReason === 'paid_key_required' || !isReady
+                ? tool.statusReasonAr ||
+                  'يتطلب مفتاحاً مفعّلاً عليه الفوترة (الباقة المجانية تمنح حصة 0 لهذا النموذج).'
+                : null,
+            statusReasonEn: !geminiConfigured
+              ? 'Server API key is not configured yet.'
+              : imageQuotaBlockedReason === 'paid_key_required' || !isReady
+                ? tool.statusReasonEn ||
+                  'Requires a billing-enabled API key (Free Tier quota is 0).'
+                : null,
+          };
+        }
+        if ((tool.id === 'web-search' || tool.id === 'deep-research' || tool.id === 'code-workspace') && !geminiConfigured) {
+          return {
+            ...tool,
+            status: 'unavailable' as const,
+            statusReasonAr: 'بانتظار تهيئة مزود المحادثة على الخادم.',
+            statusReasonEn: 'Waiting for chat provider configuration on server.',
+          };
+        }
+        return tool;
+      });
+      return res.json({ tools: enriched });
+    } catch (err) {
+      console.error('Error in GET /api/tools:', err);
+      return res.status(500).json({ error: 'تعذر تحميل حالة الأدوات.' });
+    }
+  });
+
+  // User AI Projects (Chat Folders / Custom Instructions) — Strict Ownership Isolation
+  app.get('/api/ai-projects', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const list = await listUserAIProjects(uid);
+      return res.json({ projects: list });
+    } catch (err) {
+      console.error('Error in GET /api/ai-projects:', err);
+      return res.status(500).json({ error: 'تعذر تحميل المشاريع.' });
+    }
+  });
+
+  app.post('/api/ai-projects', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const body = req.body as {
+        name?: string;
+        description?: string;
+        systemPrompt?: string;
+        defaultModelId?: string;
+        color?: string;
+      };
+      if (!body?.name?.trim()) {
+        return res.status(400).json({ error: 'اسم المشروع مطلوب.' });
+      }
+      const created = await createUserAIProject(uid, email, {
+        name: body.name,
+        description: body.description,
+        systemPrompt: body.systemPrompt,
+        defaultModelId: body.defaultModelId,
+        color: body.color,
+      });
+      return res.status(201).json({ project: created });
+    } catch (err) {
+      console.error('Error in POST /api/ai-projects:', err);
+      return res.status(500).json({ error: 'تعذر إنشاء المشروع.' });
+    }
+  });
+
+  app.patch('/api/ai-projects/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const updated = await updateUserAIProject(
+        uid,
+        String(req.params.id),
+        req.body as Record<string, unknown>
+      );
+      if (!updated) return res.status(404).json({ error: 'المشروع غير موجود.' });
+      return res.json({ project: updated });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in PATCH /api/ai-projects/:id:', err);
+      return res.status(500).json({ error: 'تعذر تحديث المشروع.' });
+    }
+  });
+
+  app.delete('/api/ai-projects/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const deleted = await deleteUserAIProject(uid, String(req.params.id));
+      if (!deleted) return res.status(404).json({ error: 'المشروع غير موجود.' });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in DELETE /api/ai-projects/:id:', err);
+      return res.status(500).json({ error: 'تعذر حذف المشروع.' });
+    }
+  });
+
+  // User Memories API — Strict Ownership Isolation
+  app.get('/api/memories', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const items = await listUserMemories(uid);
+      return res.json({ memories: items });
+    } catch (err) {
+      console.error('Error in GET /api/memories:', err);
+      return res.status(500).json({ error: 'تعذر تحميل الذاكرة المحفوظة.' });
+    }
+  });
+
+  app.post('/api/memories', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const { content, category } = req.body as { content?: string; category?: string };
+      if (!content?.trim()) {
+        return res.status(400).json({ error: 'محتوى الذاكرة مطلوب.' });
+      }
+      const created = await createUserMemory(uid, email, { content, category });
+      return res.status(201).json({ memory: created });
+    } catch (err) {
+      console.error('Error in POST /api/memories:', err);
+      return res.status(500).json({ error: 'تعذر حفظ الذاكرة.' });
+    }
+  });
+
+  app.patch('/api/memories/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const updated = await updateUserMemory(
+        uid,
+        String(req.params.id),
+        req.body as Record<string, unknown>
+      );
+      if (!updated) return res.status(404).json({ error: 'العنصر غير موجود.' });
+      return res.json({ memory: updated });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in PATCH /api/memories/:id:', err);
+      return res.status(500).json({ error: 'تعذر تحديث الذاكرة.' });
+    }
+  });
+
+  app.delete('/api/memories/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const deleted = await deleteUserMemory(uid, String(req.params.id));
+      if (!deleted) return res.status(404).json({ error: 'العنصر غير موجود.' });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in DELETE /api/memories/:id:', err);
+      return res.status(500).json({ error: 'تعذر حذف الذاكرة.' });
+    }
+  });
+
+  // User Knowledge Files & AI Project Files API — Strict Ownership Isolation
+  app.get('/api/files', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const files = await listUserFiles(uid);
+      return res.json({ files });
+    } catch (err) {
+      console.error('Error in GET /api/files:', err);
+      return res.status(500).json({ error: 'تعذر تحميل قائمة الملفات.' });
+    }
+  });
+
+  app.post('/api/files', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const body = req.body as {
+        name?: string;
+        mimeType?: string;
+        sizeBytes?: number;
+        dataBase64?: string;
+        textContent?: string;
+      };
+      if (!body?.name?.trim() || (!body.dataBase64?.trim() && !body.textContent?.trim())) {
+        return res.status(400).json({ error: 'اسم الملف ومحتواه مطلوبان.' });
+      }
+      if (body.dataBase64 && body.dataBase64.length > 7_000_000) {
+        return res.status(413).json({ error: 'الحد الأقصى لحجم ملف المعرفة هو 5 ميجابايت.' });
+      }
+      const created = await createUserFile(uid, email, {
+        name: body.name,
+        mimeType: body.mimeType,
+        sizeBytes: body.sizeBytes,
+        dataBase64: body.dataBase64,
+        textContent: body.textContent,
+      });
+      return res.status(201).json({ file: created });
+    } catch (err) {
+      console.error('Error in POST /api/files:', err);
+      return res.status(500).json({ error: 'تعذر حفظ الملف في مكتبتك.' });
+    }
+  });
+
+  app.delete('/api/files/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const deleted = await deleteUserFile(uid, String(req.params.id));
+      if (!deleted) return res.status(404).json({ error: 'الملف غير موجود.' });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in DELETE /api/files/:id:', err);
+      return res.status(500).json({ error: 'تعذر حذف الملف.' });
+    }
+  });
+
+  app.get('/api/ai-projects/:id/files', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const files = await listAIProjectFiles(uid, String(req.params.id));
+      return res.json({ files });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in GET /api/ai-projects/:id/files:', err);
+      return res.status(500).json({ error: 'تعذر تحميل ملفات المشروع.' });
+    }
+  });
+
+  app.post('/api/ai-projects/:id/files', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const { fileId } = req.body as { fileId?: string };
+      if (!fileId?.trim()) return res.status(400).json({ error: 'معرّف الملف مطلوب.' });
+      const files = await attachFileToAIProject(uid, String(req.params.id), fileId.trim());
+      if (!files) return res.status(404).json({ error: 'المشروع أو الملف غير موجود.' });
+      return res.json({ files });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in POST /api/ai-projects/:id/files:', err);
+      return res.status(500).json({ error: 'تعذر ربط الملف بالمشروع.' });
+    }
+  });
+
+  app.delete('/api/ai-projects/:id/files/:fileId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const detached = await detachFileFromAIProject(
+        uid,
+        String(req.params.id),
+        String(req.params.fileId)
+      );
+      if (!detached) return res.status(404).json({ error: 'الربط غير موجود.' });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in DELETE /api/ai-projects/:id/files/:fileId:', err);
+      return res.status(500).json({ error: 'تعذر فصل الملف عن المشروع.' });
+    }
+  });
+
+  // Saved Prompt Templates API
+  app.get('/api/prompts', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const prompts = await listSavedPrompts(req.user?.uid ?? null);
+      return res.json({ prompts });
+    } catch (err) {
+      console.error('Error in GET /api/prompts:', err);
+      return res.status(500).json({ error: 'تعذر تحميل مكتبة الأوامر.' });
+    }
+  });
+
+  app.post('/api/prompts', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const body = req.body as {
+        title?: string;
+        content?: string;
+        category?: string;
+        language?: 'ar' | 'en';
+        isGlobal?: boolean;
+      };
+      if (!body?.title?.trim() || !body?.content?.trim()) {
+        return res.status(400).json({ error: 'العنوان والمحتوى مطلوبان.' });
+      }
+      const dbUser = await getUserAccountByUid(uid);
+      const callerIsAdmin =
+        dbUser?.role === 'admin' || (isAdminEmail(email) && req.user?.email_verified === true);
+      const created = await createSavedPrompt(
+        uid,
+        email,
+        {
+          title: body.title,
+          content: body.content,
+          category: body.category,
+          language: body.language,
+          isGlobal: Boolean(body.isGlobal),
+        },
+        callerIsAdmin
+      );
+      if (created.isGlobal) {
+        await recordAuditLog({
+          actorUid: uid,
+          actorEmail: email,
+          action: 'admin.prompt.create',
+          targetType: 'prompt',
+          targetId: created.id,
+          details: { title: created.title, category: created.category },
+          ipAddress: req.ip ?? null,
+        });
+      }
+      return res.status(201).json({ prompt: created });
+    } catch (err) {
+      console.error('Error in POST /api/prompts:', err);
+      return res.status(500).json({ error: 'تعذر حفظ القالب.' });
+    }
+  });
+
+  app.delete('/api/prompts/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const dbUser = await getUserAccountByUid(uid);
+      const callerIsAdmin =
+        dbUser?.role === 'admin' || (isAdminEmail(email) && req.user?.email_verified === true);
+      const promptId = String(req.params.id);
+      const deleted = await deleteSavedPrompt(uid, promptId, callerIsAdmin);
+      if (!deleted) return res.status(404).json({ error: 'القالب غير موجود.' });
+      if (callerIsAdmin) {
+        await recordAuditLog({
+          actorUid: uid,
+          actorEmail: email ?? null,
+          action: 'admin.prompt.delete',
+          targetType: 'prompt',
+          targetId: promptId,
+          ipAddress: req.ip ?? null,
+        });
+      }
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in DELETE /api/prompts/:id:', err);
+      return res.status(500).json({ error: 'تعذر حذف القالب.' });
+    }
+  });
+
+  // Cloud Conversations Persistence API
+  app.get('/api/conversations', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const conversationsList = await listUserConversations(uid);
+      return res.json({ conversations: conversationsList });
+    } catch (err) {
+      console.error('Error in GET /api/conversations:', err);
+      return res.status(500).json({ error: 'تعذر جلب سجل المحادثات السحابي.' });
+    }
+  });
+
+  app.put('/api/conversations/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) return res.status(401).json({ error: 'غير مصرح.' });
+      const { session } = req.body as { session?: ChatSession };
+      if (!session || typeof session !== 'object' || !Array.isArray(session.messages)) {
+        return res.status(400).json({ error: 'بيانات المحادثة غير صالحة.' });
+      }
+      await upsertUserConversation(uid, email, {
+        ...session,
+        id: String(req.params.id),
+      });
+      return res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error('Error in PUT /api/conversations/:id:', err);
+      return res.status(500).json({ error: 'تعذر حفظ المحادثة سحابياً.' });
+    }
+  });
+
+  app.delete('/api/conversations/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'غير مصرح.' });
+      const deleted = await deleteUserConversation(uid, String(req.params.id));
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      console.error('Error in DELETE /api/conversations/:id:', err);
+      return res.status(500).json({ error: 'تعذر حذف المحادثة.' });
+    }
+  });
+
+  // Private Administrator Control Center APIs
+  app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req: AuthRequest, res) => {
+    try {
+      const data = await getAdminOverviewData(isProviderEnvConfigured);
+      return res.json(data);
+    } catch (err) {
+      console.error('Error in GET /api/admin/overview:', err);
+      return res.status(500).json({ error: 'تعذر تحميل بيانات لوحة الإدارة.' });
+    }
+  });
+
+  app.get('/api/admin/audit-logs', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const limit = Number(req.query.limit) || 50;
+      const logs = await listAuditLogs(limit);
+      return res.json({ logs });
+    } catch (err) {
+      console.error('Error in GET /api/admin/audit-logs:', err);
+      return res.status(500).json({ error: 'تعذر تحميل سجل التدقيق الإداري.' });
+    }
+  });
+
+  app.patch('/api/admin/tools/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const toolId = String(req.params.id);
+      const body = req.body as {
+        enabled?: boolean;
+        status?: ToolHonestStatus;
+        statusReasonAr?: string | null;
+        statusReasonEn?: string | null;
+      };
+      const updated = await updateToolConfig(toolId, body);
+      if (!updated) {
+        return res.status(404).json({ error: 'الأداة غير موجودة.' });
+      }
+      await recordAuditLog({
+        actorUid: req.user?.uid ?? null,
+        actorEmail: req.user?.email ?? null,
+        action: 'admin.tool.update',
+        targetType: 'tool',
+        targetId: toolId,
+        details: body as Record<string, unknown>,
+        ipAddress: req.ip ?? null,
+      });
+      return res.json({ ok: true, tool: updated });
+    } catch (err) {
+      console.error('Error in PATCH /api/admin/tools/:id:', err);
+      return res.status(500).json({ error: 'تعذر تحديث إعدادات الأداة.' });
+    }
+  });
+
+  app.patch('/api/admin/models/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const modelId = String(req.params.id);
+      const body = req.body as {
+        provider?: AIProviderId;
+        providerModel?: string;
+        enabled?: boolean;
+        tier?: 'free' | 'paid';
+        isDefault?: boolean;
+        dailyLimit?: number;
+        monthlyLimit?: number;
+        descriptionAr?: string;
+        descriptionEn?: string;
+      };
+      if (body.provider && !VALID_PROVIDER_IDS.has(body.provider)) {
+        return res.status(400).json({ error: 'معرف المزود غير صالح.' });
+      }
+      const updated = await updateAdminModelConfig(modelId, body);
+      if (!updated) {
+        return res.status(404).json({ error: 'النموذج غير موجود.' });
+      }
+      await recordAuditLog({
+        actorUid: req.user?.uid ?? null,
+        actorEmail: req.user?.email ?? null,
+        action: 'admin.model.update',
+        targetType: 'model',
+        targetId: modelId,
+        details: {
+          provider: updated.provider,
+          enabled: updated.enabled,
+          isDefault: updated.isDefault,
+        },
+        ipAddress: req.ip ?? null,
+      });
+      return res.json({ ok: true, model: updated });
+    } catch (err) {
+      console.error('Error in PATCH /api/admin/models/:id:', err);
+      return res.status(500).json({ error: 'تعذر تحديث إعدادات النموذج.' });
+    }
+  });
+
+  app.patch(
+    '/api/admin/providers/:provider',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const provider = String(req.params.provider) as AIProviderId;
+        if (!VALID_PROVIDER_IDS.has(provider)) {
+          return res.status(400).json({ error: 'المزود غير صالح.' });
+        }
+        const body = req.body as {
+          enabled?: boolean;
+          defaultModel?: string;
+          baseUrl?: string | null;
+          apiKey?: string;
+          clearApiKey?: boolean;
+        };
+        let normalizedBaseUrl = body.baseUrl;
+        if (body.baseUrl && body.baseUrl.trim()) {
+          const check = validateExternalProviderUrl(body.baseUrl);
+          if (!check.valid) {
+            return res.status(400).json({
+              error: `رابط المزود غير صالح أمنياً: ${check.reason || 'URL rejected'}`,
+            });
+          }
+          normalizedBaseUrl = check.normalizedUrl ?? body.baseUrl;
+        }
+        const updated = await updateAdminProviderSetting(provider, {
+          enabled: body.enabled,
+          defaultModel: body.defaultModel,
+          baseUrl: normalizedBaseUrl,
+          apiKey: body.apiKey,
+          clearApiKey: Boolean(body.clearApiKey),
+        });
+        if (!updated) {
+          return res.status(404).json({ error: 'المزود غير موجود.' });
+        }
+        await recordAuditLog({
+          actorUid: req.user?.uid ?? null,
+          actorEmail: req.user?.email ?? null,
+          action: 'admin.provider.update',
+          targetType: 'provider',
+          targetId: provider,
+          details: {
+            enabled: updated.enabled,
+            hasBaseUrl: Boolean(updated.baseUrl),
+            hasCustomApiKey: updated.hasCustomApiKey,
+            keyRotated: Boolean(body.apiKey?.trim() || body.clearApiKey),
+          },
+          ipAddress: req.ip ?? null,
+        });
+        return res.json({ ok: true, provider: updated });
+      } catch (err) {
+        console.error('Error in PATCH /api/admin/providers/:provider:', err);
+        return res.status(500).json({ error: 'تعذر تحديث إعدادات المزود.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/providers/:provider/test',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const provider = String(req.params.provider) as AIProviderId;
+        if (!VALID_PROVIDER_IDS.has(provider)) {
+          return res.status(400).json({ error: 'المزود غير صالح.' });
+        }
+        const { model, baseUrl } = req.body as { model?: string; baseUrl?: string | null };
+        let safeBaseUrl = baseUrl;
+        if (baseUrl && baseUrl.trim()) {
+          const check = validateExternalProviderUrl(baseUrl);
+          if (!check.valid) {
+            return res.status(400).json({
+              ok: false,
+              latencyMs: 0,
+              message: `Invalid endpoint URL: ${check.reason}`,
+            });
+          }
+          safeBaseUrl = check.normalizedUrl ?? baseUrl;
+        }
+        const customKey = await getProviderEffectiveApiKey(provider);
+        const result = await testProviderConnection(
+          provider,
+          model?.trim() ||
+            (provider === 'gemini'
+              ? 'gemini-3.1-flash-lite'
+              : provider === 'anthropic'
+                ? 'claude-3-5-sonnet-latest'
+                : provider === 'deepseek'
+                  ? 'deepseek-chat'
+                  : 'gpt-4o-mini'),
+          safeBaseUrl,
+          customKey
+        );
+        return res.json(result);
+      } catch (err) {
+        console.error('Error in POST /api/admin/providers/:provider/test:', err);
+        return res.status(500).json({
+          ok: false,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : 'Test failed',
+        });
+      }
+    }
+  );
+
+  app.patch('/api/admin/users/:uid', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const targetUid = String(req.params.uid);
+      const body = req.body as {
+        role?: 'user' | 'admin';
+        isSuspended?: boolean;
+        dailyQuotaLimit?: number;
+        monthlyQuotaLimit?: number;
+      };
+      const updated = await updateAdminUserRecord(targetUid, body);
+      if (!updated) {
+        return res.status(404).json({ error: 'المستخدم غير موجود.' });
+      }
+      await recordAuditLog({
+        actorUid: req.user?.uid ?? null,
+        actorEmail: req.user?.email ?? null,
+        action: 'admin.user.update',
+        targetType: 'user',
+        targetId: targetUid,
+        details: {
+          role: updated.role,
+          isSuspended: updated.isSuspended,
+          dailyQuotaLimit: updated.dailyQuotaLimit,
+        },
+        ipAddress: req.ip ?? null,
+      });
+      return res.json({ ok: true, user: updated });
+    } catch (err) {
+      console.error('Error in PATCH /api/admin/users/:uid:', err);
+      return res.status(500).json({ error: 'تعذر تحديث بيانات المستخدم.' });
     }
   });
 
