@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   KeyRound,
   Loader2,
   LogOut,
   Mail,
+  Pencil,
   Shield,
   Trash2,
   User as UserIcon,
@@ -29,6 +31,7 @@ interface AuthModalProps {
   onSignInWithEmail: (email: string, password: string) => Promise<User | null>;
   onRegisterWithEmail: (name: string, email: string, password: string) => Promise<User | null>;
   onSendPasswordReset: (email: string) => Promise<boolean>;
+  onUpdateDisplayName?: (displayName: string) => Promise<boolean>;
   onSignOut: () => Promise<void>;
   onDeleteAccount: () => Promise<boolean>;
   onOpenAdminDashboard?: () => void;
@@ -49,6 +52,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSignInWithEmail,
   onRegisterWithEmail,
   onSendPasswordReset,
+  onUpdateDisplayName,
   onSignOut,
   onDeleteAccount,
   onOpenAdminDashboard,
@@ -59,8 +63,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [resetSent, setResetSent] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editedName, setEditedName] = useState('');
+  const [profileSaved, setProfileSaved] = useState(false);
 
   if (!isOpen) return null;
+
+  const effectiveDisplayName =
+    accountSummary?.displayName || user?.displayName || '';
 
   const copy = TRANSLATIONS[language];
   const isAr = language === 'ar';
@@ -131,20 +141,82 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <h2 id="auth-modal-title" className="text-sm font-extrabold truncate">
-                      {user.displayName || (isAr ? 'عضو AFH AI' : 'AFH AI Member')}
-                    </h2>
-                    {accountSummary?.isAdmin && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#00E6C7]">
-                        <Shield className="w-3 h-3" />
-                        <span>Admin</span>
-                      </span>
-                    )}
-                  </div>
+                  {isEditingName ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!onUpdateDisplayName) return;
+                        const ok = await onUpdateDisplayName(editedName);
+                        if (ok) {
+                          setIsEditingName(false);
+                          setProfileSaved(true);
+                        }
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                        aria-label={isAr ? 'تعديل الاسم الشخصي' : 'Edit display name'}
+                        value={editedName}
+                        onChange={(e) => setEditedName(e.target.value)}
+                        className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#080D19] px-2.5 py-1 text-xs focus:border-[#00D5FF] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSigningIn}
+                        aria-label={isAr ? 'حفظ الاسم' : 'Save name'}
+                        className="p-1.5 rounded-lg bg-[#1677FF] text-white hover:bg-[#1677FF]/90 cursor-pointer disabled:opacity-60"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingName(false)}
+                        aria-label={isAr ? 'إلغاء' : 'Cancel'}
+                        className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <h2 id="auth-modal-title" className="text-sm font-extrabold truncate">
+                        {effectiveDisplayName || (isAr ? 'عضو AFH AI' : 'AFH AI Member')}
+                      </h2>
+                      {onUpdateDisplayName && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditedName(effectiveDisplayName);
+                            setProfileSaved(false);
+                            onClearAuthError();
+                            setIsEditingName(true);
+                          }}
+                          aria-label={isAr ? 'تعديل الاسم' : 'Edit name'}
+                          className="p-1 rounded-md text-slate-400 hover:text-[#1677FF] dark:hover:text-[#00D5FF] cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      {accountSummary?.isAdmin && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#00E6C7]">
+                          <Shield className="w-3 h-3" />
+                          <span>Admin</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <p dir="ltr" className="text-xs text-slate-500 dark:text-slate-400 truncate text-start">
                     {user.email}
                   </p>
+                  {profileSaved && !isEditingName && (
+                    <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                      {isAr ? 'تم تحديث الاسم بنجاح.' : 'Profile name updated.'}
+                    </p>
+                  )}
                 </div>
               </div>
 

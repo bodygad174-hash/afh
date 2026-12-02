@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   assertResourceOwnership,
   HttpForbiddenError,
+  sanitizePlainText,
   SlidingWindowRateLimiter,
   validateExternalProviderUrl,
 } from './security';
@@ -42,4 +43,9 @@ test('SlidingWindowRateLimiter tracks per-key quotas and resets after window', (
   assert.equal(limiter.consume('user:b', 300).allowed, true);
   // Window expires cleanly
   assert.equal(limiter.consume('user:a', 1200).allowed, true);
+});
+
+test('sanitizePlainText strips null bytes, trims whitespace, and enforces max length', () => {
+  assert.equal(sanitizePlainText('  Ahmed\u0000 Hassan  ', 10), 'Ahmed Hass');
+  assert.equal(sanitizePlainText(null, 20), '');
 });

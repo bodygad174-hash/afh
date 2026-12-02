@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitizeAppSettingsPatch } from './settingsStorage';
+import { resolveThemeMode, sanitizeAppSettingsPatch } from './settingsStorage';
+
+test('resolveThemeMode resolves explicit and system theme preferences', () => {
+  assert.equal(resolveThemeMode('light', true), 'light');
+  assert.equal(resolveThemeMode('dark', false), 'dark');
+  assert.equal(resolveThemeMode('system', true), 'dark');
+  assert.equal(resolveThemeMode('system', false), 'light');
+});
 
 test('sanitizeAppSettingsPatch keeps valid preferences and drops unsafe or invalid fields', () => {
   const sanitized = sanitizeAppSettingsPatch({

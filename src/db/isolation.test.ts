@@ -19,10 +19,18 @@ import {
   listUserMemories,
   syncUserAccount,
   updateUserAIProject,
+  updateUserProfileByUid,
   upsertUserConversation,
   upsertUserSettings,
 } from './platform.ts';
+import {
+  deleteUserProject,
+  getUserProjectById,
+  listUserProjects,
+  saveUserProject,
+} from './projects.ts';
 import { HttpForbiddenError } from '../server/security.ts';
+import type { ProjectState } from '../types/studio.ts';
 
 const hasDbEnv = Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME);
 
@@ -141,7 +149,62 @@ test('PostgreSQL user ownership isolation & persistence roundtrip', { skip: !has
       HttpForbiddenError
     );
 
-    // 6. Honest tool configs seeded
+    // 6. Video studio projects ownership isolation
+    const minimalProject: ProjectState = {
+      title: 'Private Lesson Video',
+      scenes: [
+        {
+          id: 'scene-1',
+          headline: 'Intro',
+          subline: 'Test',
+          narration: 'Hello',
+          icon: 'open-book',
+          layout: 'icon-top-text-bottom',
+          showDivider: true,
+          direction: 'auto',
+          headlineColor: 'primary',
+          sublineColor: 'accent',
+          durationSec: 4,
+          transition: 'fade',
+        },
+      ],
+      brand: {
+        aspectRatio: '9:16',
+        videoStyle: 'whiteboard',
+        topTitle: 'AFH AI',
+        bottomTitle: 'Smart Studio',
+        primaryColor: '#1677FF',
+        accentColor: '#00D5FF',
+        backgroundColor: '#FFFFFF',
+        showFrameLines: true,
+        penSpeed: 1,
+        sleeveColor: '#080D19',
+      },
+      voiceProvider: 'gemini',
+      defaultVoice: 'Charon',
+      elevenLabsVoiceId: 'pNInz6obpgDQGcFmaJgB',
+      musicTrackId: 'none',
+      musicVolume: 0.2,
+    };
+    const savedVideoProject = await saveUserProject(uidA, emailA, minimalProject);
+    assert.equal((await listUserProjects(uidB)).length, 0);
+    assert.equal(await getUserProjectById(uidB, savedVideoProject.id), null);
+    await assert.rejects(
+      () => saveUserProject(uidB, emailB, minimalProject, savedVideoProject.id),
+      HttpForbiddenError
+    );
+    await assert.rejects(() => deleteUserProject(uidB, savedVideoProject.id), HttpForbiddenError);
+    assert.equal(await deleteUserProject(uidA, 999999999), false);
+
+    // 7. Profile display name persistence
+    const updatedProfile = await updateUserProfileByUid({
+      uid: uidA,
+      email: emailA,
+      displayName: 'User A Updated',
+    });
+    assert.equal(updatedProfile.summary.displayName, 'User A Updated');
+
+    // 8. Honest tool configs seeded
     const tools = await listToolConfigs();
     assert.ok(tools.some((t) => t.id === 'image-studio' && t.status === 'unavailable'));
     assert.ok(tools.some((t) => t.id === 'live-voice-realtime' && t.status === 'coming_soon'));

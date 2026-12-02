@@ -9,6 +9,7 @@ import { ImageGeneratorWorkspace } from './components/ImageGeneratorWorkspace';
 import { SceneListPanel } from './components/SceneListPanel';
 import { CanvasStage } from './components/CanvasStage';
 import { InspectorPanel } from './components/InspectorPanel';
+import { AutomatedLessonStudio } from './components/AutomatedLessonStudio';
 import { ReferenceModal, TemplatesModal } from './components/StudioModals';
 import { ExportModal } from './components/ExportModal';
 import { CloudProjectsModal } from './components/CloudProjectsModal';
@@ -201,6 +202,7 @@ export default function App() {
 
   // Active workspace view ('home' | 'chat' | 'images' | 'production' | 'admin')
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(settings.defaultWorkspace);
+  const [productionMode, setProductionMode] = useState<'auto-lesson' | 'manual'>('auto-lesson');
 
   // Workspace notifications feed
   const [notifications, setNotifications] = useState<WorkspaceNotification[]>([
@@ -250,7 +252,7 @@ export default function App() {
 
   const layoutMode = useViewportLayout();
   const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
-  const [mobileProductionTab, setMobileProductionTab] = useState<'scenes' | 'brand' | 'voice' | null>(null);
+  const [mobileProductionTab, setMobileProductionTab] = useState<'auto-lesson' | 'scenes' | 'brand' | 'voice' | null>(null);
   const [mobileShowDesignEditor, setMobileShowDesignEditor] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [tabletTab, setTabletTab] = useState<TabletDrawerTab>('scenes');
@@ -272,6 +274,13 @@ export default function App() {
   useEffect(() => {
     applyThemeToDocument(settings);
     saveAppSettings(settings);
+    if (settings.theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleOsThemeChange = () => applyThemeToDocument(settings);
+    mediaQuery.addEventListener('change', handleOsThemeChange);
+    return () => mediaQuery.removeEventListener('change', handleOsThemeChange);
   }, [settings]);
 
   const pushNotification = useCallback(
@@ -963,11 +972,12 @@ export default function App() {
     });
   }, []);
 
-  const openProductionView = useCallback(() => {
+  const openProductionView = useCallback((mode: 'auto-lesson' | 'manual' = 'auto-lesson') => {
     if (layoutMode === 'mobile') {
       setWorkspaceView('chat');
-      setMobileProductionTab('scenes');
+      setMobileProductionTab(mode === 'auto-lesson' ? 'auto-lesson' : 'scenes');
     } else {
+      setProductionMode(mode);
       setWorkspaceView('production');
     }
   }, [layoutMode]);
@@ -996,7 +1006,7 @@ export default function App() {
         setActiveSceneId(tpl.project.scenes[0].id);
         setCurrentTimeSec(Math.min(2.2, tpl.project.scenes[0].durationSec * 0.55));
       }
-      openProductionView();
+      openProductionView('manual');
     },
     [openProductionView]
   );
@@ -1061,7 +1071,7 @@ export default function App() {
         setCurrentTimeSec(0);
       }
       pushNotification('فتح مشروع سحابي', `تم تحميل مشروع "${projectData.title || 'بدون عنوان'}".`, 'success');
-      openProductionView();
+      openProductionView('manual');
     },
     [openProductionView, pushNotification]
   );
@@ -1617,17 +1627,19 @@ export default function App() {
   const handleMessageFeedback = useCallback(
     (messageId: string, feedback: 'up' | 'down' | null) => {
       setChatSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeChatSession.id
-            ? {
-                ...s,
-                messages: s.messages.map((m) => (m.id === messageId ? { ...m, feedback } : m)),
-              }
-            : s
-        )
+        prev.map((s) => {
+          if (s.id !== activeChatSession.id) return s;
+          const updated: ChatSession = {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            messages: s.messages.map((m) => (m.id === messageId ? { ...m, feedback } : m)),
+          };
+          void syncConversationToCloud(updated);
+          return updated;
+        })
       );
     },
-    [activeChatSession.id]
+    [activeChatSession.id, syncConversationToCloud]
   );
 
   const voiceAssistant = useVoiceAssistant({
@@ -1713,6 +1725,39 @@ export default function App() {
       );
     },
     [syncConversationToCloud]
+  );
+
+  const handleToggleArchiveSession = useCallback(
+    (id: string) => {
+      setChatSessions((prev) => {
+        let nextActiveId = activeChatId;
+        let archivingCurrent = false;
+        const mapped = prev.map((s) => {
+          if (s.id !== id) return s;
+          const nextArchived = !s.isArchived;
+          if (nextArchived && s.id === activeChatId) {
+            archivingCurrent = true;
+          }
+          const updated = { ...s, isArchived: nextArchived, updatedAt: new Date().toISOString() };
+          void syncConversationToCloud(updated);
+          return updated;
+        });
+
+        if (archivingCurrent) {
+          const firstActive = mapped.find((s) => !s.isArchived && s.id !== id);
+          if (firstActive) {
+            nextActiveId = firstActive.id;
+            setActiveChatId(nextActiveId);
+          } else {
+            const fresh = createEmptyChatSession('محادثة جديدة');
+            setActiveChatId(fresh.id);
+            return [fresh, ...mapped];
+          }
+        }
+        return mapped;
+      });
+    },
+    [activeChatId, syncConversationToCloud]
   );
 
   const handleToggleTemporaryChat = useCallback(() => {
@@ -2167,6 +2212,7 @@ export default function App() {
     language: settings.language,
     models,
     selectedModelId: selectedModel,
+    onSelectModel: handleChangeModel,
     modelSwitchNotice,
     onDismissModelSwitchNotice: () => setModelSwitchNotice(null),
     sessions: chatSessions,
@@ -2175,6 +2221,7 @@ export default function App() {
     onNewChat: handleNewChat,
     onDeleteSession: handleDeleteChatSession,
     onTogglePinSession: handleTogglePinSession,
+    onToggleArchiveSession: handleToggleArchiveSession,
     onRenameSession: handleRenameSession,
     onSendMessage: async (
       txt: string,
@@ -2311,6 +2358,67 @@ export default function App() {
     />
   );
 
+  const automatedLessonNode = (
+    <AutomatedLessonStudio
+      brandLogoDataUrl={settings.brandLogoDataUrl || project.brand.logoDataUrl}
+      onUpdateBrandLogo={(logoDataUrl) => {
+        handleUpdateSettings({ brandLogoDataUrl: logoDataUrl });
+        if (logoDataUrl) {
+          handleUpdateBrand({ logoDataUrl });
+        }
+      }}
+      onOpenInManualEditor={(generatedProject) => {
+        setIsPlaying(false);
+        setProject(generatedProject);
+        if (generatedProject.scenes[0]) {
+          setActiveSceneId(generatedProject.scenes[0].id);
+          setCurrentTimeSec(1.2);
+        }
+        setProductionMode('manual');
+        if (layoutMode === 'mobile') {
+          setMobileProductionTab('scenes');
+        }
+      }}
+      onNotify={pushNotification}
+    />
+  );
+
+  const productionModeSwitchBar = (
+    <div className="px-4 py-2 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+      <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#080D19]" role="tablist" aria-label="وضع استوديو الفيديو">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={productionMode === 'auto-lesson'}
+          onClick={() => setProductionMode('auto-lesson')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+            productionMode === 'auto-lesson'
+              ? 'bg-[#1677FF] text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-[#080D19] dark:hover:text-white'
+          }`}
+        >
+          استوديو الدروس التلقائي (MP4)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={productionMode === 'manual'}
+          onClick={() => setProductionMode('manual')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+            productionMode === 'manual'
+              ? 'bg-[#1677FF] text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:text-[#080D19] dark:hover:text-white'
+          }`}
+        >
+          المحرر اليدوي للمشاهد ({project.scenes.length})
+        </button>
+      </div>
+      <span className="text-[11px] font-bold text-[#1677FF] dark:text-[#00E6C7] hidden sm:inline">
+        AFH AI · التعلُّم بطريقة مختلفة!
+      </span>
+    </div>
+  );
+
   const topBarNode = (
     <TopBar
       layoutMode={layoutMode}
@@ -2372,6 +2480,7 @@ export default function App() {
           onNewChat={handleNewChat}
           onDeleteSession={handleDeleteChatSession}
           onTogglePinSession={handleTogglePinSession}
+          onToggleArchiveSession={handleToggleArchiveSession}
           onRenameSession={handleRenameSession}
           sceneCount={project.scenes.length}
           isAdmin={isAdmin}
@@ -2399,11 +2508,20 @@ export default function App() {
             ) : workspaceView === 'images' ? (
               imageWorkspaceNode
             ) : (
-              <>
-                <SceneListPanel {...sceneListProps} />
-                <CanvasStage {...canvasStageProps} />
-                <InspectorPanel {...inspectorProps} />
-              </>
+              <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+                {productionModeSwitchBar}
+                <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
+                  {productionMode === 'auto-lesson' ? (
+                    automatedLessonNode
+                  ) : (
+                    <>
+                      <SceneListPanel {...sceneListProps} />
+                      <CanvasStage {...canvasStageProps} />
+                      <InspectorPanel {...inspectorProps} />
+                    </>
+                  )}
+                </div>
+              </div>
             )}
           </main>
         </div>
@@ -2422,12 +2540,18 @@ export default function App() {
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-16">
                 {adminDashboardNode}
               </div>
-            ) : mobileProductionTab !== null ? (
+            ) : mobileProductionTab !== null || workspaceView === 'production' ? (
+              (() => {
+                const activeMobProdTab = mobileProductionTab ?? 'auto-lesson';
+                return (
               <>
                 <div className="px-3 py-2 bg-white dark:bg-[#080D19] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setMobileProductionTab(null)}
+                    onClick={() => {
+                      setMobileProductionTab(null);
+                      setWorkspaceView('chat');
+                    }}
                     className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101A30] text-[#1677FF] dark:text-[#00D5FF] text-xs font-bold cursor-pointer"
                   >
                     {settings.language === 'en' ? '← Back to Chat' : '→ عودة للمحادثة'}
@@ -2435,6 +2559,7 @@ export default function App() {
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#101A30] rounded-lg">
                     {(
                       [
+                        { id: 'auto-lesson', label: 'الدرس التلقائي' },
                         { id: 'scenes', label: settings.language === 'en' ? 'Scenes' : 'المشاهد' },
                         { id: 'brand', label: settings.language === 'en' ? 'Brand' : 'الهوية' },
                         { id: 'voice', label: settings.language === 'en' ? 'Voice' : 'الصوت' },
@@ -2444,8 +2569,8 @@ export default function App() {
                         key={t.id}
                         type="button"
                         onClick={() => setMobileProductionTab(t.id)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
-                          mobileProductionTab === t.id
+                        className={`px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                          activeMobProdTab === t.id
                             ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
@@ -2455,51 +2580,61 @@ export default function App() {
                     ))}
                   </div>
                 </div>
-                <CanvasStage {...canvasStageProps} />
-                <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-24 space-y-3">
-                  {mobileProductionTab === 'scenes' && (
-                    <>
-                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200 dark:bg-[#101A30] rounded-xl">
-                        <button
-                          type="button"
-                          onClick={() => setMobileShowDesignEditor(false)}
-                          className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                            !mobileShowDesignEditor
-                              ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {settings.language === 'en'
-                            ? `Scenes (${project.scenes.length})`
-                            : `المشاهد (${project.scenes.length})`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMobileShowDesignEditor(true)}
-                          className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                            mobileShowDesignEditor
-                              ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {settings.language === 'en' ? 'Scene Design' : 'تصميم المشهد'}
-                        </button>
-                      </div>
-                      {mobileShowDesignEditor ? (
-                        <InspectorPanel {...inspectorProps} activeTabOverride="scene" hideTabBar />
-                      ) : (
-                        <SceneListPanel {...sceneListProps} />
+                {activeMobProdTab === 'auto-lesson' ? (
+                  <div className="flex-1 flex flex-col min-h-0 overflow-hidden pb-20">
+                    {automatedLessonNode}
+                  </div>
+                ) : (
+                  <>
+                    <CanvasStage {...canvasStageProps} />
+                    <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-24 space-y-3">
+                      {activeMobProdTab === 'scenes' && (
+                        <>
+                          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200 dark:bg-[#101A30] rounded-xl">
+                            <button
+                              type="button"
+                              onClick={() => setMobileShowDesignEditor(false)}
+                              className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                                !mobileShowDesignEditor
+                                  ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {settings.language === 'en'
+                                ? `Scenes (${project.scenes.length})`
+                                : `المشاهد (${project.scenes.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMobileShowDesignEditor(true)}
+                              className={`py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                                mobileShowDesignEditor
+                                  ? 'bg-white dark:bg-[#080D19] text-[#1677FF] dark:text-[#00D5FF] shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {settings.language === 'en' ? 'Scene Design' : 'تصميم المشهد'}
+                            </button>
+                          </div>
+                          {mobileShowDesignEditor ? (
+                            <InspectorPanel {...inspectorProps} activeTabOverride="scene" hideTabBar />
+                          ) : (
+                            <SceneListPanel {...sceneListProps} />
+                          )}
+                        </>
                       )}
-                    </>
-                  )}
-                  {mobileProductionTab === 'brand' && (
-                    <InspectorPanel {...inspectorProps} activeTabOverride="brand" hideTabBar />
-                  )}
-                  {mobileProductionTab === 'voice' && (
-                    <InspectorPanel {...inspectorProps} activeTabOverride="voice" hideTabBar />
-                  )}
-                </div>
+                      {activeMobProdTab === 'brand' && (
+                        <InspectorPanel {...inspectorProps} activeTabOverride="brand" hideTabBar />
+                      )}
+                      {activeMobProdTab === 'voice' && (
+                        <InspectorPanel {...inspectorProps} activeTabOverride="voice" hideTabBar />
+                      )}
+                    </div>
+                  </>
+                )}
               </>
+                );
+              })()
             ) : mobileTab === 'chat' ? (
               <AIChatWorkspace {...chatWorkspaceProps} />
             ) : mobileTab === 'images' ? (
@@ -2542,7 +2677,7 @@ export default function App() {
                   onOpenAdmin={() => setWorkspaceView('admin')}
                   onOpenAuthModal={() => setIsAuthModalOpen(true)}
                   onOpenProjectsMemory={() => setIsProjectsMemoryOpen(true)}
-                  onOpenProductionView={() => setMobileProductionTab('scenes')}
+                  onOpenProductionView={() => setMobileProductionTab('auto-lesson')}
                   onOpenTemplates={() => setIsTemplatesOpen(true)}
                   onOpenStoryboard={() => setIsStoryboardOpen(true)}
                   onOpenExport={() => {
@@ -2581,22 +2716,31 @@ export default function App() {
           ) : workspaceView === 'images' ? (
             imageWorkspaceNode
           ) : (
-            <>
-              <CanvasStage {...canvasStageProps} />
-              <TabletWorkspaceDrawer
-                activeTab={tabletTab}
-                onChangeTab={setTabletTab}
-                sceneCount={project.scenes.length}
-                onOpenReference={() => setIsReferenceOpen(true)}
-                onResetProject={handleResetProject}
-              >
-                {tabletTab === 'scenes' ? (
-                  <SceneListPanel {...sceneListProps} />
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+              {productionModeSwitchBar}
+              <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
+                {productionMode === 'auto-lesson' ? (
+                  automatedLessonNode
                 ) : (
-                  <InspectorPanel {...inspectorProps} activeTabOverride={tabletTab} hideTabBar />
+                  <>
+                    <CanvasStage {...canvasStageProps} />
+                    <TabletWorkspaceDrawer
+                      activeTab={tabletTab}
+                      onChangeTab={setTabletTab}
+                      sceneCount={project.scenes.length}
+                      onOpenReference={() => setIsReferenceOpen(true)}
+                      onResetProject={handleResetProject}
+                    >
+                      {tabletTab === 'scenes' ? (
+                        <SceneListPanel {...sceneListProps} />
+                      ) : (
+                        <InspectorPanel {...inspectorProps} activeTabOverride={tabletTab} hideTabBar />
+                      )}
+                    </TabletWorkspaceDrawer>
+                  </>
                 )}
-              </TabletWorkspaceDrawer>
-            </>
+              </div>
+            </div>
           )}
         </main>
       )}
@@ -2614,6 +2758,7 @@ export default function App() {
         onSignInWithEmail={cloudAuth.signInWithEmail}
         onRegisterWithEmail={cloudAuth.registerWithEmail}
         onSendPasswordReset={cloudAuth.sendPasswordReset}
+        onUpdateDisplayName={cloudAuth.updateUserDisplayName}
         onSignOut={cloudAuth.signOutUser}
         onDeleteAccount={cloudAuth.deleteUserAccount}
         onOpenAdminDashboard={() => setWorkspaceView('admin')}

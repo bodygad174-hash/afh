@@ -678,7 +678,7 @@ export const ProjectsMemoryModal: React.FC<ProjectsMemoryModalProps> = ({
                   <input
                     ref={knowledgeFileInputRef}
                     type="file"
-                    accept=".txt,.md,.markdown,.json,.csv,.ts,.tsx,.js,.jsx,.py,.html,.css,.sql,.yml,.yaml,.pdf,text/*"
+                    accept="*/*"
                     onChange={handleKnowledgeFilePicked}
                     className="sr-only"
                   />

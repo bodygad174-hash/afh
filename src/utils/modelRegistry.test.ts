@@ -7,6 +7,8 @@ import {
   DEFAULT_AFH_MODEL_SEEDS,
   DEFAULT_PUBLIC_MODELS,
   evaluateUserQuota,
+  findCompatibleModelForAttachments,
+  inferAttachmentMimeType,
   isAdminEmail,
   sanitizeModelForPublic,
 } from './modelRegistry.ts';
@@ -53,31 +55,54 @@ test('sanitizeModelForPublic reflects disabled and unconfigured states honestly'
   assert.equal(disabled.availability, 'disabled');
 });
 
-test('checkAttachmentCompatibility flags unsupported attachments cleanly', () => {
-  const codeModel = DEFAULT_PUBLIC_MODELS.find((m) => m.id === 'afh-code')!;
-  const visionModel = DEFAULT_PUBLIC_MODELS.find((m) => m.id === 'afh-vision')!;
+test('checkAttachmentCompatibility accepts all file types across all 7 AFH models', () => {
+  assert.equal(inferAttachmentMimeType('photo.jpg', ''), 'image/jpeg');
+  assert.equal(inferAttachmentMimeType('sheet.xlsx', ''), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
-  const badCheck = checkAttachmentCompatibility(codeModel, [
+  const sampleFiles = [
+    { name: 'photo.jpg', mimeType: 'image/jpeg' },
     { name: 'diagram.png', mimeType: 'image/png' },
-  ]);
+    { name: 'voice.mp3', mimeType: 'audio/mpeg' },
+    { name: 'clip.mp4', mimeType: 'video/mp4' },
+    { name: 'report.pdf', mimeType: 'application/pdf' },
+    { name: 'sheet.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { name: 'archive.zip', mimeType: 'application/zip' },
+    { name: 'custom.bin', mimeType: 'application/octet-stream' },
+  ];
+
+  for (const model of DEFAULT_PUBLIC_MODELS) {
+    assert.ok(model.acceptedMimePrefixes.includes('*/*'), `Expected universal MIME wildcard on ${model.id}`);
+    const check = checkAttachmentCompatibility(model, sampleFiles);
+    assert.equal(check.compatible, true, `Expected ${model.id} to accept all files`);
+  }
+
+  // Verify custom restricted models still enforce their explicit MIME list
+  const customRestricted = {
+    id: 'custom-text-only',
+    name: 'Custom Text',
+    capabilities: ['chat'] as const,
+    acceptedMimePrefixes: ['text/'],
+  };
+  const badCheck = checkAttachmentCompatibility(
+    { ...customRestricted, capabilities: ['chat'] },
+    [{ name: 'diagram.png', mimeType: 'image/png' }]
+  );
   assert.equal(badCheck.compatible, false);
-  assert.deepEqual(badCheck.incompatibleFiles, ['diagram.png']);
 
-  const okCheck = checkAttachmentCompatibility(visionModel, [
-    { name: 'diagram.png', mimeType: 'image/png' },
-    { name: 'voice.webm', mimeType: 'audio/webm' },
-  ]);
-  assert.equal(okCheck.compatible, true);
+  const suggested = findCompatibleModelForAttachments(DEFAULT_PUBLIC_MODELS, sampleFiles);
+  assert.equal(suggested?.id, 'afh-vision');
 });
 
-test('checkModelSwitchCompatibility warns when switching away from vision capability or onto disabled model', () => {
+test('checkModelSwitchCompatibility only warns on disabled/unconfigured models or explicitly restricted custom models', () => {
   const vision = DEFAULT_PUBLIC_MODELS.find((m) => m.id === 'afh-vision')!;
-  const flash = DEFAULT_PUBLIC_MODELS.find((m) => m.id === 'afh-flash')!;
-  const res = checkModelSwitchCompatibility(vision, flash, [
+  const code = DEFAULT_PUBLIC_MODELS.find((m) => m.id === 'afh-code')!;
+  const resAll = checkModelSwitchCompatibility(vision, code, [
     { name: 'photo.jpg', mimeType: 'image/jpeg' },
   ]);
-  assert.equal(res.hasWarning, true);
-  assert.match(res.warningEn, /does not support/i);
+  assert.equal(resAll.hasWarning, false);
+
+  const resDisabled = checkModelSwitchCompatibility(vision, { ...code, enabled: false }, []);
+  assert.equal(resDisabled.hasWarning, true);
 });
 
 test('isAdminEmail identifies bodygad174@gmail.com and optional ADMIN_EMAILS', () => {

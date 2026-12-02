@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   Brain,
   Check,
   ChevronDown,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { TRANSLATIONS, type UILanguage } from '../i18n/translations';
 import type { ChatSession, WorkspaceSection } from '../types/studio';
+import { groupChatSessionsByDate, type ChatHistoryFilter } from '../utils/chatHelpers';
 import { AFHLogo } from './AFHLogo';
 
 interface DesktopNavySidebarProps {
@@ -36,6 +39,7 @@ interface DesktopNavySidebarProps {
   onNewChat: () => void;
   onDeleteSession: (id: string) => void;
   onTogglePinSession: (id: string) => void;
+  onToggleArchiveSession?: (id: string) => void;
   onRenameSession: (id: string, title: string) => void;
   sceneCount: number;
   isAdmin: boolean;
@@ -56,6 +60,7 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
   onNewChat,
   onDeleteSession,
   onTogglePinSession,
+  onToggleArchiveSession,
   onRenameSession,
   sceneCount,
   isAdmin,
@@ -66,7 +71,7 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
   onOpenSettings,
 }) => {
   const [historyOpen, setHistoryOpen] = useState(true);
-  const [onlyPinned, setOnlyPinned] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<ChatHistoryFilter>('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -75,24 +80,20 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
   const isAr = language === 'ar';
   const copy = TRANSLATIONS[language];
 
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = sessions.filter((s) => {
-      if (onlyPinned && !s.isPinned) return false;
-      if (!q) return true;
-      return (
-        s.title.toLowerCase().includes(q) ||
-        s.messages.some((m) => m.content.toLowerCase().includes(q))
-      );
-    });
-    return [...list].sort((a, b) => {
-      if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
-      return (
-        new Date(b.updatedAt || b.createdAt).getTime() -
-        new Date(a.updatedAt || a.createdAt).getTime()
-      );
-    });
-  }, [sessions, searchQuery, onlyPinned]);
+  const groupedSessions = useMemo(
+    () =>
+      groupChatSessionsByDate(sessions, {
+        filter: historyFilter,
+        searchQuery,
+        language,
+      }),
+    [sessions, historyFilter, searchQuery, language]
+  );
+
+  const archivedCount = useMemo(
+    () => sessions.filter((s) => Boolean(s.isArchived)).length,
+    [sessions]
+  );
 
   const navItems: Array<{
     id: string;
@@ -242,9 +243,9 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
         })}
       </nav>
 
-      {/* Collapsible Chat History + Favorites Filter */}
+      {/* Collapsible Chat History + Date Grouping + Archive Filter */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="px-3.5 py-2.5 flex items-center justify-between text-[11px] font-bold text-slate-300 shrink-0">
+        <div className="px-3.5 py-2 flex items-center justify-between text-[11px] font-bold text-slate-300 shrink-0">
           <button
             type="button"
             onClick={() => setHistoryOpen((o) => !o)}
@@ -253,7 +254,9 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
           >
             <History className="w-3.5 h-3.5 text-[#00D5FF]" />
             <span>
-              {isAr ? `السجل (${sessions.length})` : `History (${sessions.length})`}
+              {isAr
+                ? `السجل (${sessions.length - archivedCount})`
+                : `History (${sessions.length - archivedCount})`}
             </span>
             {historyOpen ? (
               <ChevronDown className="w-3.5 h-3.5" />
@@ -261,23 +264,43 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
               <ChevronLeft className="w-3.5 h-3.5" />
             )}
           </button>
-
-          <button
-            type="button"
-            onClick={() => setOnlyPinned((p) => !p)}
-            aria-pressed={onlyPinned}
-            title={isAr ? 'المفضلة / المثبتة فقط' : 'Pinned favorites only'}
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-              onlyPinned ? 'bg-[#00E6C7]/20 text-[#00E6C7]' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Pin className="w-3 h-3" />
-            <span>{isAr ? 'المفضلة' : 'Pinned'}</span>
-          </button>
         </div>
 
         {historyOpen && (
           <div className="flex-1 min-h-0 flex flex-col px-2.5 pb-2 gap-2 overflow-hidden">
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#101A30] border border-slate-800 shrink-0">
+              {(
+                [
+                  { id: 'active', label: isAr ? 'الكل' : 'All' },
+                  { id: 'pinned', label: isAr ? 'المثبتة' : 'Pinned' },
+                  {
+                    id: 'archived',
+                    label: isAr
+                      ? archivedCount > 0
+                        ? `الأرشيف (${archivedCount})`
+                        : 'الأرشيف'
+                      : archivedCount > 0
+                        ? `Archive (${archivedCount})`
+                        : 'Archive',
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`sidebar-history-filter-${tab.id}`}
+                  onClick={() => setHistoryFilter(tab.id)}
+                  className={`py-1 px-1.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer truncate ${
+                    historyFilter === tab.id
+                      ? 'bg-[#1677FF] text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="relative shrink-0">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
               <input
@@ -290,122 +313,161 @@ export const DesktopNavySidebar: React.FC<DesktopNavySidebarProps> = ({
               />
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pe-0.5">
-              {filteredSessions.map((session) => {
-                const isActive = session.id === activeSessionId && workspaceView === 'chat';
-                const isRenaming = renamingId === session.id;
-                const isConfirming = confirmDeleteId === session.id;
-                return (
-                  <div
-                    key={session.id}
-                    className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
-                      isActive
-                        ? 'bg-[#1677FF]/20 text-white font-bold border border-[#00D5FF]/40'
-                        : 'text-slate-300 hover:bg-[#101A30]'
-                    }`}
-                  >
-                    {isRenaming ? (
-                      <div className="flex-1 flex items-center gap-1 min-w-0">
-                        <input
-                          type="text"
-                          value={renameDraft}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              onRenameSession(session.id, renameDraft.trim() || session.title);
-                              setRenamingId(null);
-                            } else if (e.key === 'Escape') {
-                              setRenamingId(null);
-                            }
-                          }}
-                          autoFocus
-                          aria-label={isAr ? 'تعديل العنوان' : 'Rename conversation'}
-                          className="flex-1 min-w-0 rounded border border-[#00D5FF] bg-[#080D19] px-1.5 py-0.5 text-xs text-white focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRenameSession(session.id, renameDraft.trim() || session.title);
-                            setRenamingId(null);
-                          }}
-                          aria-label={isAr ? 'حفظ' : 'Save'}
-                          className="p-1 text-[#00E6C7] cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectSession(session.id);
-                            onChangeWorkspaceView('chat');
-                            setConfirmDeleteId(null);
-                          }}
-                          className="flex-1 text-start truncate flex items-center gap-1.5 min-w-0 cursor-pointer"
-                        >
-                          {session.isTemporary && (
-                            <Clock className="w-3 h-3 text-[#875BFF] shrink-0" />
-                          )}
-                          <span className="truncate">{session.title || copy.chat.newChat}</span>
-                        </button>
-
-                        <div className="flex items-center gap-0.5 shrink-0 opacity-70 group-hover:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => onTogglePinSession(session.id)}
-                            aria-label={session.isPinned ? 'Unpin' : 'Pin'}
-                            className={`p-1 rounded cursor-pointer ${
-                              session.isPinned ? 'text-[#00E6C7]' : 'text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {session.isPinned ? (
-                              <PinOff className="w-3 h-3" />
-                            ) : (
-                              <Pin className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingId(session.id);
-                              setRenameDraft(session.title || '');
-                            }}
-                            aria-label={isAr ? 'إعادة تسمية' : 'Rename'}
-                            className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                          </button>
-                          {isConfirming ? (
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pe-0.5">
+              {groupedSessions.map((group) => (
+                <div key={group.key} className="space-y-1">
+                  <p className="px-2 text-[10px] font-bold text-slate-400 tracking-wide">
+                    {group.label}
+                  </p>
+                  {group.sessions.map((session) => {
+                    const isActive = session.id === activeSessionId && workspaceView === 'chat';
+                    const isRenaming = renamingId === session.id;
+                    const isConfirming = confirmDeleteId === session.id;
+                    return (
+                      <div
+                        key={session.id}
+                        data-testid={`sidebar-session-${session.id}`}
+                        className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+                          isActive
+                            ? 'bg-[#1677FF]/20 text-white font-bold border border-[#00D5FF]/40'
+                            : 'text-slate-300 hover:bg-[#101A30]'
+                        }`}
+                      >
+                        {isRenaming ? (
+                          <div className="flex-1 flex items-center gap-1 min-w-0">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  onRenameSession(session.id, renameDraft.trim() || session.title);
+                                  setRenamingId(null);
+                                } else if (e.key === 'Escape') {
+                                  setRenamingId(null);
+                                }
+                              }}
+                              autoFocus
+                              aria-label={isAr ? 'تعديل العنوان' : 'Rename conversation'}
+                              className="flex-1 min-w-0 rounded border border-[#00D5FF] bg-[#080D19] px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                            />
                             <button
                               type="button"
                               onClick={() => {
-                                onDeleteSession(session.id);
-                                setConfirmDeleteId(null);
+                                onRenameSession(session.id, renameDraft.trim() || session.title);
+                                setRenamingId(null);
                               }}
-                              className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px] font-bold cursor-pointer"
+                              aria-label={isAr ? 'حفظ' : 'Save'}
+                              className="p-1 text-[#00E6C7] cursor-pointer"
                             >
-                              {isAr ? 'حذف' : 'Delete'}
+                              <Check className="w-3.5 h-3.5" />
                             </button>
-                          ) : (
+                          </div>
+                        ) : (
+                          <>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(session.id)}
-                              aria-label={isAr ? 'حذف' : 'Delete'}
-                              className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
+                              onClick={() => {
+                                onSelectSession(session.id);
+                                onChangeWorkspaceView('chat');
+                                setConfirmDeleteId(null);
+                              }}
+                              className="flex-1 text-start truncate flex items-center gap-1.5 min-w-0 cursor-pointer"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              {session.isTemporary && (
+                                <Clock className="w-3 h-3 text-[#875BFF] shrink-0" />
+                              )}
+                              <span className="truncate">{session.title || copy.chat.newChat}</span>
                             </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
 
-              {filteredSessions.length === 0 && (
+                            <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() => onTogglePinSession(session.id)}
+                                aria-label={session.isPinned ? (isAr ? 'إلغاء التثبيت' : 'Unpin') : (isAr ? 'تثبيت' : 'Pin')}
+                                className={`p-1 rounded cursor-pointer ${
+                                  session.isPinned ? 'text-[#00E6C7]' : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {session.isPinned ? (
+                                  <PinOff className="w-3 h-3" />
+                                ) : (
+                                  <Pin className="w-3 h-3" />
+                                )}
+                              </button>
+                              {onToggleArchiveSession && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleArchiveSession(session.id)}
+                                  aria-label={
+                                    session.isArchived
+                                      ? isAr
+                                        ? 'استعادة من الأرشيف'
+                                        : 'Unarchive'
+                                      : isAr
+                                        ? 'أرشفة المحادثة'
+                                        : 'Archive'
+                                  }
+                                  title={
+                                    session.isArchived
+                                      ? isAr
+                                        ? 'استعادة من الأرشيف'
+                                        : 'Unarchive'
+                                      : isAr
+                                        ? 'أرشفة المحادثة'
+                                        : 'Archive'
+                                  }
+                                  className="p-1 rounded text-slate-400 hover:text-[#00D5FF] cursor-pointer"
+                                >
+                                  {session.isArchived ? (
+                                    <ArchiveRestore className="w-3 h-3 text-[#00E6C7]" />
+                                  ) : (
+                                    <Archive className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingId(session.id);
+                                  setRenameDraft(session.title || '');
+                                }}
+                                aria-label={isAr ? 'إعادة تسمية' : 'Rename'}
+                                className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              {isConfirming ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteSession(session.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px] font-bold cursor-pointer"
+                                >
+                                  {isAr ? 'حذف' : 'Delete'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(session.id)}
+                                  aria-label={isAr ? 'حذف' : 'Delete'}
+                                  className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+
+              {groupedSessions.length === 0 && (
                 <p className="text-center text-[11px] text-slate-400 py-4">
                   {copy.chat.noHistoryMatch}
                 </p>

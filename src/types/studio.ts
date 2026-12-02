@@ -163,6 +163,13 @@ export interface Scene {
   audioBase64?: string;
   audioMimeType?: string;
   audioDurationSec?: number;
+  wordTimings?: WordTiming[];
+  visualMode?: 'whiteboard' | 'animated-image' | 'simulation' | 'motion-graphic' | 'intro' | 'outro';
+  introOutroKind?: 'intro' | 'outro';
+  badgeText?: string;
+  simulation?: SimulationPayload;
+  whiteboardShapes?: WhiteboardShape[];
+  imageMotionPrompt?: string;
 }
 
 export interface BrandConfig {
@@ -186,6 +193,9 @@ export interface BrandConfig {
   penSpeed: number; // 0.3 to 3.0
   sleeveColor: string;
   defaultTransition?: TransitionType;
+  enableIntroOutro?: boolean;
+  removeDarkLogoBg?: boolean;
+  watermarkOpacity?: number;
 }
 
 export interface BrandProfile {
@@ -526,4 +536,241 @@ export interface ExportJobRecord {
   status: 'completed' | 'failed' | 'validated';
   createdAt: string;
 }
+
+export type LessonSubject = 'math' | 'science' | 'social' | 'arabic' | 'english' | 'other';
+
+export type LessonVideoStyleMode = 'whiteboard' | 'animated-images' | 'hybrid';
+
+export type LessonAspectRatio = '9:16' | '16:9';
+
+export type LessonVoiceId =
+  | 'eg-male-tarek'
+  | 'eg-male-omar'
+  | 'ar-male-kareem'
+  | 'eg-female-salma'
+  | 'ar-female-noura';
+
+export type LessonStageId =
+  | 'analyze'
+  | 'review'
+  | 'comprehension'
+  | 'script'
+  | 'audio'
+  | 'scenes'
+  | 'visuals'
+  | 'composite'
+  | 'qa';
+
+export interface WordTiming {
+  word: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface WhiteboardShape {
+  kind: 'arrow' | 'circle' | 'underline' | 'box' | 'axes' | 'triangle' | 'fraction';
+  x1: number; // normalized 0..100 inside stage box
+  y1: number; // normalized 0..100
+  x2?: number;
+  y2?: number;
+  r?: number;
+  label?: string;
+  numerator?: string;
+  denominator?: string;
+  color?: 'primary' | 'blue' | 'turquoise';
+}
+
+export type SimulationType =
+  | 'slider-math'
+  | 'drag-label'
+  | 'sequence-highlight'
+  | 'step-solver'
+  | 'grammar-parse'
+  | 'quiz-countdown';
+
+export type SimulationPayload =
+  | {
+      type: 'slider-math';
+      title: string;
+      paramLabel: string;
+      paramSymbol: string;
+      min: number;
+      max: number;
+      unit?: string;
+      formulaDisplay: string;
+      relationKind: 'circle-area' | 'linear' | 'quadratic' | 'triangle' | 'percent';
+      caption?: string;
+    }
+  | {
+      type: 'drag-label';
+      title: string;
+      diagramKind: 'plant-cell' | 'map-nile' | 'solar-system' | 'heart' | 'water-cycle' | 'generic-boxes';
+      items: Array<{
+        label: string;
+        startX: number; // normalized 0..100
+        startY: number;
+        targetX: number;
+        targetY: number;
+      }>;
+    }
+  | {
+      type: 'sequence-highlight';
+      title: string;
+      layout: 'timeline' | 'cycle' | 'layers';
+      steps: Array<{
+        label: string;
+        detail: string;
+      }>;
+    }
+  | {
+      type: 'step-solver';
+      title: string;
+      isAiGeneratedExample?: boolean;
+      expressionOriginal: string;
+      steps: Array<{
+        stepText: string;
+        note?: string;
+      }>;
+      finalAnswer: string;
+      mathVerified?: boolean;
+    }
+  | {
+      type: 'grammar-parse';
+      title: string;
+      tokens: Array<{
+        word: string;
+        role: string;
+        colorRole: 'primary' | 'blue' | 'turquoise' | 'navy';
+      }>;
+    }
+  | {
+      type: 'quiz-countdown';
+      title: string;
+      question: string;
+      options: string[];
+      correctIndex: number;
+      explanation: string;
+      thinkSeconds: number;
+      mathVerified?: boolean;
+    };
+
+export interface ScientificReviewEntry {
+  id: string;
+  category: 'definition' | 'formula' | 'calculation' | 'spelling' | 'fact';
+  originalText: string;
+  issue: string;
+  correction: string;
+  applied: boolean;
+}
+
+export interface QualityReportEntry {
+  id: string;
+  sceneIndex?: number;
+  stage: string;
+  severity: 'info' | 'fallback' | 'warning' | 'fixed';
+  message: string;
+  fallbackUsed?: string;
+  retryCount?: number;
+}
+
+export interface WorkedExampleBlock {
+  id: string;
+  source: 'textbook' | 'ai-generated';
+  label: string;
+  prompt: string;
+  steps: string[];
+  answer: string;
+  mathVerified?: boolean;
+}
+
+export interface LessonQuizItem {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  thinkSeconds: number;
+  mathVerified?: boolean;
+}
+
+export interface LessonAttachmentInput {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataBase64: string;
+  purpose: 'source' | 'qa' | 'reference';
+}
+
+export interface LessonInputConfig {
+  subject: LessonSubject;
+  lessonTitle: string;
+  gradeLevel: string;
+  sourceText: string;
+  extraNotes: string;
+  strictAdherence: boolean;
+  aspectRatio: LessonAspectRatio;
+  videoStyleMode: LessonVideoStyleMode;
+  voiceId: LessonVoiceId;
+  fps: 30;
+  sourceAttachments: LessonAttachmentInput[];
+  qaAttachments: LessonAttachmentInput[];
+  referenceAttachments: LessonAttachmentInput[];
+}
+
+export interface CostEstimateSummary {
+  llmRequests: number;
+  ttsRequests: number;
+  imageRequests: number;
+  videoRequests: number;
+  totalRequests: number;
+  estimatedScenes: number;
+  estimatedDurationSec: number;
+  estimatedCostUsd: number;
+  freeTierSummary: string;
+  notes: string[];
+}
+
+export interface LessonStageProgress {
+  id: LessonStageId;
+  order: number;
+  titleAr: string;
+  status: 'pending' | 'running' | 'completed' | 'warning' | 'error';
+  detail?: string;
+  retryCount?: number;
+}
+
+export interface VideoQACheckResult {
+  passed: boolean;
+  checks: Array<{
+    id: string;
+    labelAr: string;
+    passed: boolean;
+    detail: string;
+  }>;
+}
+
+export interface AutomatedLessonRunResult {
+  videoUrl: string;
+  videoBlobSizeBytes: number;
+  videoMimeType: string;
+  fileName: string;
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  project: ProjectState;
+  analysisSummary: {
+    headings: string[];
+    definitionsCount: number;
+    lawsCount: number;
+    comprehensionKeys: string[];
+  };
+  scientificReview: ScientificReviewEntry[];
+  workedExamples: WorkedExampleBlock[];
+  quizzes: LessonQuizItem[];
+  qualityReport: QualityReportEntry[];
+  qaValidation: VideoQACheckResult;
+}
+
 

@@ -217,6 +217,31 @@ export async function ensureSeededPlatformDefaults(): Promise<void> {
             .onConflictDoNothing();
         }
 
+        // Sync all seeded AFH models on existing Cloud SQL databases so every model accepts all file types (*/*)
+        for (const seed of DEFAULT_AFH_MODEL_SEEDS) {
+          const existingRows = await db
+            .select()
+            .from(aiModels)
+            .where(eq(aiModels.id, seed.id))
+            .limit(1);
+          const existing = existingRows[0];
+          if (!existing) continue;
+          const hasWildcard = existing.acceptedMimePrefixes.includes('*/*');
+          const mergedCaps = Array.from(new Set([...existing.capabilities, ...seed.capabilities]));
+          if (!hasWildcard || mergedCaps.length !== existing.capabilities.length) {
+            await db
+              .update(aiModels)
+              .set({
+                capabilities: mergedCaps,
+                acceptedMimePrefixes: ['*/*'],
+                descriptionAr: seed.descriptionAr,
+                descriptionEn: seed.descriptionEn,
+                updatedAt: new Date(),
+              })
+              .where(eq(aiModels.id, seed.id));
+          }
+        }
+
         for (const t of DEFAULT_TOOL_SEEDS) {
           await db
             .insert(toolConfigs)
@@ -331,6 +356,38 @@ export async function syncUserAccount(params: {
 export async function getUserAccountByUid(uid: string) {
   const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
   return rows[0] ?? null;
+}
+
+export async function updateUserProfileByUid(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+}): Promise<{ user: typeof users.$inferSelect; summary: AccountUsageSummary }> {
+  const cleanName = sanitizePlainText(params.displayName, 80);
+  if (cleanName.length < 2) {
+    throw new Error('الاسم يجب أن يكون حرفين على الأقل.');
+  }
+  const existing = await db.select().from(users).where(eq(users.uid, params.uid)).limit(1);
+  if (!existing[0]) {
+    await syncUserAccount({
+      uid: params.uid,
+      email: params.email,
+      displayName: cleanName,
+    });
+  } else {
+    await db
+      .update(users)
+      .set({
+        displayName: cleanName,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, existing[0].id));
+  }
+  return syncUserAccount({
+    uid: params.uid,
+    email: params.email,
+    displayName: cleanName,
+  });
 }
 
 export async function deleteUserAccountByUid(uid: string): Promise<boolean> {

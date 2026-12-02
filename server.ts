@@ -48,14 +48,20 @@ import {
   updateToolConfig,
   updateUserAIProject,
   updateUserMemory,
+  updateUserProfileByUid,
   upsertUserConversation,
   upsertUserSettings,
 } from './src/db/platform.ts';
 import {
   HttpForbiddenError,
+  sanitizePlainText,
   SlidingWindowRateLimiter,
   validateExternalProviderUrl,
 } from './src/server/security.ts';
+import {
+  formatUpstreamError,
+  isTransientUpstreamError,
+} from './src/server/errorUtils.ts';
 import {
   completeProviderChat,
   createGeminiClient,
@@ -71,10 +77,24 @@ import {
 } from './src/utils/modelRegistry.ts';
 import { clampEvenDimension } from './src/engine/timeline.ts';
 import { buildProjectJsonSpec, buildProjectMasterPrompt } from './src/utils/promptExporter.ts';
+import { LESSON_VOICE_PRESETS } from './src/engine/systemInstructions.ts';
+import {
+  generateLessonSceneVisual,
+  runAnalyzeAndReviewStage,
+  runScriptAndScenesStage,
+  synthesizeLessonSpeechTimed,
+  transcodeVideoToMp4,
+  type AnalyzeReviewResult,
+} from './src/server/lessonPipeline.ts';
 import type {
   AIProviderId,
   ChatSession,
   ExportJobRecord,
+  LessonAspectRatio,
+  LessonAttachmentInput,
+  LessonSubject,
+  LessonVideoStyleMode,
+  LessonVoiceId,
   ProjectState,
   ToolHonestStatus,
 } from './src/types/studio.ts';
@@ -127,7 +147,7 @@ async function withTimeoutAndRetry<T>(
   opts: { timeoutMs?: number; retries?: number } = {}
 ): Promise<T> {
   const timeoutMs = opts.timeoutMs ?? 45_000;
-  const maxRetries = opts.retries ?? 1;
+  const maxRetries = opts.retries ?? 2;
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -140,54 +160,13 @@ async function withTimeoutAndRetry<T>(
       ]);
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = /503|502|500|UNAVAILABLE|DEADLINE_EXCEEDED|fetch failed/i.test(msg);
-      if (!isTransient || attempt === maxRetries) {
+      if (!isTransientUpstreamError(err) || attempt === maxRetries) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
     }
   }
   throw lastError;
-}
-
-function formatUpstreamError(
-  err: unknown,
-  fallbackMessage: string
-): { status: number; error: string; code?: string } {
-  const raw = err instanceof Error ? err.message : fallbackMessage;
-  if (/PROVIDER_UNCONFIGURED|API_KEY is not configured/i.test(raw)) {
-    return {
-      status: 503,
-      code: 'PROVIDER_UNCONFIGURED',
-      error:
-        'مفتاح التشغيل غير مضاف على الخادم بعد. أضف مفتاح المزود في Settings > Secrets لتفعيل هذه الخدمة.',
-    };
-  }
-  if (/free_tier.*limit:\s*0|limit:\s*0.*free_tier/is.test(raw)) {
-    return {
-      status: 403,
-      code: 'PAID_KEY_REQUIRED',
-      error:
-        'هذه الميزة غير متاحة على الباقة المجانية (الحد المتاح = 0). يتطلب تشغيلها مفتاح API مفعّل عليه الفوترة أو يمكنك إبقاء الميزة متوقفة ضمن الميزانية المجانية.',
-    };
-  }
-  if (/403|401|PERMISSION_DENIED|API_KEY_INVALID|invalid x-api-key|Incorrect API key|billing/i.test(raw)) {
-    return {
-      status: 403,
-      code: 'AUTH_OR_BILLING_ERROR',
-      error:
-        'تعذر التحقق من صلاحية مفتاح التشغيل على الخادم. يرجى مراجعة إعدادات المزود في لوحة الإدارة أو الأسرار.',
-    };
-  }
-  if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(raw)) {
-    return {
-      status: 429,
-      code: 'QUOTA_EXCEEDED',
-      error: 'تم استنفاد حصة الطلبات المؤقتة. انتظر لحظات ثم أعد المحاولة.',
-    };
-  }
-  return { status: 500, error: raw || fallbackMessage };
 }
 
 const VALID_ICONS = [
@@ -560,8 +539,13 @@ async function startServer() {
   // Streaming SSE Chat Endpoint (Unified AFH AI Model Routing)
   app.post('/api/chat/stream', optionalAuth, async (req: AuthRequest, res) => {
     let closed = false;
-    req.on('close', () => {
+    req.on('aborted', () => {
       closed = true;
+    });
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        closed = true;
+      }
     });
 
     const uid = req.user?.uid ?? null;
@@ -1561,39 +1545,37 @@ Each stroke has:
       const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
       const chosenVoice = allowedVoices.includes(voiceName || '') ? voiceName! : 'Charon';
 
-      const ai = createGeminiClient();
-      const response = await withTimeoutAndRetry(() =>
-        ai.models.generateContent({
+      const ai = createGeminiClient(null, { apiVersion: 'v1beta' });
+      const interaction = await withTimeoutAndRetry(() =>
+        ai.interactions.create({
           model: 'gemini-3.8-flash-lite-tts',
-          contents: [
+          input: [
             {
-              role: 'user',
-              parts: [
+              type: 'text',
+              text: text.trim(),
+              annotations: [
                 {
-                  text: text.trim(),
-                  speechMetadata: {
-                    style:
-                      style ||
-                      'Warm, clear, confident explainer video narrator with crisp pronunciation and natural pacing',
-                  },
+                  type: 'speech_metadata',
+                  style:
+                    style ||
+                    'Warm, clear, confident explainer video narrator with crisp pronunciation and natural pacing',
                 },
               ],
             },
           ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: chosenVoice,
-                },
+          store: false,
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                voice: chosenVoice,
               },
-            },
+            ],
           },
         })
       );
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const base64Audio = interaction.output_audio?.data;
       if (!base64Audio) {
         return res.status(502).json({ error: 'لم يُرجع نموذج الصوت أي ملف صوتي.' });
       }
@@ -1656,6 +1638,228 @@ Each stroke has:
       return res.status(404).json({ error: 'سجل التصدير غير موجود.' });
     }
     return res.json({ job });
+  });
+
+  // Server-side FFmpeg MP4 transcode (guarantees valid H.264/AAC .mp4 across all browsers)
+  app.post(
+    '/api/export/transcode-mp4',
+    express.raw({ type: ['video/*', 'application/octet-stream'], limit: '95mb' }),
+    async (req, res) => {
+      try {
+        const inputBuffer = req.body as Buffer;
+        if (!Buffer.isBuffer(inputBuffer) || inputBuffer.length < 256) {
+          return res.status(400).json({ error: 'بيانات الفيديو المرسلة فارغة أو غير صالحة للتحويل.' });
+        }
+
+        const width = clampEvenDimension(Number(req.query.width), 1080);
+        const height = clampEvenDimension(Number(req.query.height), 1920);
+        const fps: 30 | 60 = Number(req.query.fps) === 60 ? 60 : 30;
+
+        const result = await transcodeVideoToMp4({
+          inputBuffer,
+          width,
+          height,
+          fps,
+        });
+
+        if (!result.hasVideo || result.mp4Buffer.length < 500) {
+          return res.status(500).json({ error: 'تعذر التحقق من مسار الفيديو بعد التحويل إلى MP4.' });
+        }
+
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('X-AFH-Duration-Sec', String(result.durationSec));
+        res.setHeader('X-AFH-Width', String(result.width));
+        res.setHeader('X-AFH-Height', String(result.height));
+        res.setHeader('X-AFH-Has-Audio', result.hasAudio ? 'true' : 'false');
+        return res.send(result.mp4Buffer);
+      } catch (err) {
+        console.error('Error in /api/export/transcode-mp4:', err);
+        return res.status(500).json({
+          error: err instanceof Error ? err.message : 'تعذر تحويل الفيديو إلى صيغة MP4.',
+        });
+      }
+    }
+  );
+
+  // Automated Educational Lesson Studio: Server Readiness Status (no secrets exposed)
+  app.get('/api/lesson/status', (_req, res) => {
+    const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+    return res.json({
+      geminiConfigured: hasGeminiKey,
+      ffmpegAvailable: true,
+    });
+  });
+
+  // Automated Educational Lesson Pipeline: Stages 1-3 (Analyze Sources + Scientific Review + Math Check)
+  app.post('/api/lesson/analyze-review', optionalAuth, async (req: AuthRequest, res) => {
+    if (!enforceAiEndpointRateLimit(req, res)) return;
+    try {
+      const body = req.body as {
+        subject?: LessonSubject;
+        lessonTitle?: string;
+        gradeLevel?: string;
+        sourceText?: string;
+        extraNotes?: string;
+        strictAdherence?: boolean;
+        sourceAttachments?: LessonAttachmentInput[];
+        qaAttachments?: LessonAttachmentInput[];
+        referenceAttachments?: LessonAttachmentInput[];
+      };
+
+      const lessonTitle = String(body.lessonTitle || '').trim();
+      const gradeLevel = String(body.gradeLevel || '').trim();
+      const sourceText = String(body.sourceText || '').trim();
+      const hasFiles = Array.isArray(body.sourceAttachments) && body.sourceAttachments.length > 0;
+
+      if (!lessonTitle || !gradeLevel) {
+        return res.status(400).json({ error: 'يرجى إدخال اسم الدرس والصف الدراسي.' });
+      }
+      if (!sourceText && !hasFiles) {
+        return res.status(400).json({ error: 'يرجى إدخال نص الدرس أو إرفاق ملف/صور الكتاب.' });
+      }
+
+      const result = await withTimeoutAndRetry(
+        () =>
+          runAnalyzeAndReviewStage({
+            subject: body.subject || 'other',
+            lessonTitle,
+            gradeLevel,
+            sourceText,
+            extraNotes: body.extraNotes,
+            strictAdherence: Boolean(body.strictAdherence),
+            sourceAttachments: body.sourceAttachments,
+            qaAttachments: body.qaAttachments,
+            referenceAttachments: body.referenceAttachments,
+          }),
+        { timeoutMs: 65_000, retries: 1 }
+      );
+
+      return res.json(result);
+    } catch (err) {
+      console.error('Error in /api/lesson/analyze-review:', err);
+      const formatted = formatUpstreamError(err, 'تعذر تحليل مصادر الدرس ومراجعتها علمياً.');
+      return res.status(formatted.status).json({ error: formatted.error, code: formatted.code });
+    }
+  });
+
+  // Automated Educational Lesson Pipeline: Stages 4 & 6 (Script + Scenes + Simulations + Examples + Quizzes)
+  app.post('/api/lesson/script-scenes', optionalAuth, async (req: AuthRequest, res) => {
+    if (!enforceAiEndpointRateLimit(req, res)) return;
+    try {
+      const body = req.body as {
+        subject?: LessonSubject;
+        lessonTitle?: string;
+        gradeLevel?: string;
+        aspectRatio?: LessonAspectRatio;
+        videoStyleMode?: LessonVideoStyleMode;
+        analysis?: AnalyzeReviewResult;
+      };
+
+      if (!body.lessonTitle || !body.analysis) {
+        return res.status(400).json({ error: 'بيانات التحليل أو عنوان الدرس غير مكتملة.' });
+      }
+
+      const result = await withTimeoutAndRetry(
+        () =>
+          runScriptAndScenesStage({
+            subject: body.subject || 'other',
+            lessonTitle: String(body.lessonTitle),
+            gradeLevel: String(body.gradeLevel || 'المرحلة الإعدادية'),
+            aspectRatio: body.aspectRatio === '16:9' ? '16:9' : '9:16',
+            videoStyleMode: body.videoStyleMode || 'hybrid',
+            analysis: body.analysis!,
+          }),
+        { timeoutMs: 65_000, retries: 1 }
+      );
+
+      return res.json(result);
+    } catch (err) {
+      console.error('Error in /api/lesson/script-scenes:', err);
+      const formatted = formatUpstreamError(err, 'تعذر كتابة السيناريو وتقسيم مشاهد الدرس.');
+      return res.status(formatted.status).json({ error: formatted.error, code: formatted.code });
+    }
+  });
+
+  // Automated Educational Lesson Pipeline: Voice Preview
+  app.post('/api/lesson/voice-preview', optionalAuth, async (req: AuthRequest, res) => {
+    if (!enforceAiEndpointRateLimit(req, res)) return;
+    try {
+      const { voiceId } = req.body as { voiceId?: LessonVoiceId };
+      const preset = LESSON_VOICE_PRESETS.find((v) => v.id === voiceId) || LESSON_VOICE_PRESETS[0];
+
+      const audio = await withTimeoutAndRetry(
+        () =>
+          synthesizeLessonSpeechTimed({
+            text: preset.previewText,
+            voiceId: preset.id,
+          }),
+        { timeoutMs: 35_000, retries: 1 }
+      );
+
+      return res.json({
+        voiceId: preset.id,
+        audioBase64: audio.audioBase64,
+        mimeType: audio.mimeType,
+        durationSec: audio.durationSec,
+      });
+    } catch (err) {
+      console.error('Error in /api/lesson/voice-preview:', err);
+      const formatted = formatUpstreamError(err, 'تعذر تشغيل معاينة الصوت.');
+      return res.status(formatted.status).json({ error: formatted.error, code: formatted.code });
+    }
+  });
+
+  // Automated Educational Lesson Pipeline: Stage 5 (Timed TTS Audio + Word Timings)
+  app.post('/api/lesson/tts-timed', optionalAuth, async (req: AuthRequest, res) => {
+    if (!enforceAiEndpointRateLimit(req, res)) return;
+    try {
+      const { text, voiceId } = req.body as { text?: string; voiceId?: LessonVoiceId };
+      if (!text || !text.trim()) {
+        return res.status(400).json({ error: 'لا يوجد نص للتعليق الصوتي.' });
+      }
+
+      const result = await withTimeoutAndRetry(
+        () =>
+          synthesizeLessonSpeechTimed({
+            text: text.trim(),
+            voiceId: voiceId || 'eg-male-tarek',
+          }),
+        { timeoutMs: 45_000, retries: 1 }
+      );
+
+      return res.json(result);
+    } catch (err) {
+      console.error('Error in /api/lesson/tts-timed:', err);
+      const formatted = formatUpstreamError(err, 'تعذر توليد التعليق الصوتي للمشهد.');
+      return res.status(formatted.status).json({ error: formatted.error, code: formatted.code });
+    }
+  });
+
+  // Automated Educational Lesson Pipeline: Stage 7 (AI Image / Image-to-Video with Honest Fallback)
+  app.post('/api/lesson/scene-visual', optionalAuth, async (req: AuthRequest, res) => {
+    if (!enforceAiEndpointRateLimit(req, res)) return;
+    try {
+      const { prompt, aspectRatio, tryVideoAnimation } = req.body as {
+        prompt?: string;
+        aspectRatio?: LessonAspectRatio;
+        tryVideoAnimation?: boolean;
+      };
+      if (!prompt || !prompt.trim()) {
+        return res.status(400).json({ error: 'وصف الرسم البصري للمشهد فارغ.' });
+      }
+
+      const result = await generateLessonSceneVisual({
+        prompt: prompt.trim(),
+        aspectRatio: aspectRatio === '16:9' ? '16:9' : '9:16',
+        tryVideoAnimation: Boolean(tryVideoAnimation),
+      });
+
+      return res.json(result);
+    } catch (err) {
+      console.error('Error in /api/lesson/scene-visual:', err);
+      const formatted = formatUpstreamError(err, 'تعذر توليد الرسم البصري للمشهد.');
+      return res.status(formatted.status).json({ error: formatted.error, code: formatted.code });
+    }
   });
 
   // Server-side Project Prompt & JSON Specification Builder
@@ -1734,6 +1938,37 @@ Each stroke has:
     } catch (err) {
       console.error('Error in /api/account/summary:', err);
       return res.status(500).json({ error: 'تعذر تحميل ملخص الحساب.' });
+    }
+  });
+
+  app.patch('/api/account/profile', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      const email = req.user?.email;
+      if (!uid || !email) {
+        return res.status(401).json({ error: 'غير مصرح.' });
+      }
+      const rawName = (req.body as { displayName?: unknown })?.displayName;
+      const displayName = sanitizePlainText(rawName, 80);
+      if (displayName.length < 2) {
+        return res.status(400).json({ error: 'يجب أن يكون الاسم حرفين على الأقل.' });
+      }
+      const { summary } = await updateUserProfileByUid({ uid, email, displayName });
+      await recordAuditLog({
+        actorUid: uid,
+        actorEmail: email,
+        action: 'account.profile.update',
+        targetType: 'user',
+        targetId: uid,
+        details: { displayName },
+        ipAddress: req.ip ?? null,
+      });
+      return res.json({ ok: true, summary });
+    } catch (err) {
+      console.error('Error in PATCH /api/account/profile:', err);
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'تعذر تحديث الملف الشخصي.',
+      });
     }
   });
 
@@ -2471,6 +2706,9 @@ Each stroke has:
       const projects = await listUserProjects(uid);
       return res.json({ projects });
     } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
       console.error('Error in GET /api/projects:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر جلب المشاريع.',
@@ -2495,6 +2733,9 @@ Each stroke has:
       }
       return res.json({ project });
     } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
       console.error('Error in GET /api/projects/:id:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر تحميل المشروع.',
@@ -2532,6 +2773,9 @@ Each stroke has:
       );
       return res.json({ project: saved });
     } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
       console.error('Error in POST /api/projects:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر حفظ المشروع.',
@@ -2551,10 +2795,6 @@ Each stroke has:
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return res.status(400).json({ error: 'معرف المشروع غير صالح.' });
       }
-      const existing = await getUserProjectById(uid, projectId);
-      if (!existing) {
-        return res.status(404).json({ error: 'المشروع غير موجود أو غير مملوك لهذا الحساب.' });
-      }
       const { project } = req.body as { project?: ProjectState };
       if (!project || typeof project !== 'object' || !project.brand || !Array.isArray(project.scenes)) {
         return res.status(400).json({ error: 'بيانات المشروع غير مكتملة.' });
@@ -2569,6 +2809,9 @@ Each stroke has:
       );
       return res.json({ project: saved });
     } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
       console.error('Error in PUT /api/projects/:id:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر تحديث المشروع.',
@@ -2593,6 +2836,9 @@ Each stroke has:
       }
       return res.json({ ok: true });
     } catch (err) {
+      if (err instanceof HttpForbiddenError) {
+        return res.status(403).json({ error: err.message });
+      }
       console.error('Error in DELETE /api/projects/:id:', err);
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'تعذر حذف المشروع.',

@@ -4,7 +4,7 @@ import type {
   ProjectState,
   Scene,
   TransitionType,
-} from '../types/studio';
+} from '../types/studio.ts';
 
 export interface TimelineEntry {
   sceneIndex: number;

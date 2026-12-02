@@ -2,6 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { projects, users } from './schema.ts';
 import { isAdminEmail } from '../utils/modelRegistry.ts';
+import { assertResourceOwnership, HttpForbiddenError } from '../server/security.ts';
 import type { ProjectState } from '../types/studio.ts';
 
 export interface SavedProjectSummary {
@@ -124,30 +125,44 @@ export async function saveUserProject(
 
   try {
     if (existingId && Number.isInteger(existingId) && existingId > 0) {
-      const updated = await db
-        .update(projects)
-        .set({
-          title,
-          aspectRatio,
-          videoStyle,
-          sceneCount,
-          projectData,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(projects.id, existingId), eq(projects.userId, user.id)))
-        .returning({
-          id: projects.id,
-          title: projects.title,
-          aspectRatio: projects.aspectRatio,
-          videoStyle: projects.videoStyle,
-          sceneCount: projects.sceneCount,
-          projectData: projects.projectData,
-          createdAt: projects.createdAt,
-          updatedAt: projects.updatedAt,
-        });
+      const existingRow = await db
+        .select({ id: projects.id, userId: projects.userId })
+        .from(projects)
+        .where(eq(projects.id, existingId))
+        .limit(1);
 
-      if (updated[0]) {
-        return updated[0];
+      if (existingRow[0]) {
+        assertResourceOwnership(
+          existingRow[0].userId,
+          user.id,
+          'لا تملك صلاحية تعديل مشروع مملوك لمستخدم آخر.'
+        );
+
+        const updated = await db
+          .update(projects)
+          .set({
+            title,
+            aspectRatio,
+            videoStyle,
+            sceneCount,
+            projectData,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(projects.id, existingId), eq(projects.userId, user.id)))
+          .returning({
+            id: projects.id,
+            title: projects.title,
+            aspectRatio: projects.aspectRatio,
+            videoStyle: projects.videoStyle,
+            sceneCount: projects.sceneCount,
+            projectData: projects.projectData,
+            createdAt: projects.createdAt,
+            updatedAt: projects.updatedAt,
+          });
+
+        if (updated[0]) {
+          return updated[0];
+        }
       }
     }
 
@@ -174,6 +189,9 @@ export async function saveUserProject(
 
     return inserted[0];
   } catch (error) {
+    if (error instanceof HttpForbiddenError) {
+      throw error;
+    }
     console.error('Failed to save user project:', error);
     throw new Error('تعذر حفظ المشروع. حاول مرة أخرى.', { cause: error });
   }
@@ -184,23 +202,37 @@ export async function deleteUserProject(
   projectId: number
 ): Promise<boolean> {
   try {
-    const owned = await db
-      .select({ id: projects.id, userId: projects.userId })
-      .from(projects)
-      .innerJoin(users, eq(projects.userId, users.id))
-      .where(and(eq(projects.id, projectId), eq(users.uid, uid)))
+    const requester = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.uid, uid))
       .limit(1);
 
-    if (!owned[0]) {
+    const existingRow = await db
+      .select({ id: projects.id, userId: projects.userId })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+
+    if (!existingRow[0]) {
       return false;
     }
 
+    assertResourceOwnership(
+      existingRow[0].userId,
+      requester[0]?.id ?? null,
+      'لا تملك صلاحية حذف مشروع مملوك لمستخدم آخر.'
+    );
+
     await db
       .delete(projects)
-      .where(and(eq(projects.id, projectId), eq(projects.userId, owned[0].userId)));
+      .where(and(eq(projects.id, projectId), eq(projects.userId, existingRow[0].userId)));
 
     return true;
   } catch (error) {
+    if (error instanceof HttpForbiddenError) {
+      throw error;
+    }
     console.error('Failed to delete user project:', error);
     throw new Error('تعذر حذف المشروع.', { cause: error });
   }

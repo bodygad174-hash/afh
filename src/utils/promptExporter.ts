@@ -1,6 +1,6 @@
-import { buildStoryboardSyncPlan, getCanvasDimensions } from '../engine/timeline';
-import { DEVICE_UI_PROMPTS, type LayoutMode } from './layoutMode';
-import type { AppSettings, ProjectState } from '../types/studio';
+import { buildStoryboardSyncPlan, getCanvasDimensions } from '../engine/timeline.ts';
+import { DEVICE_UI_PROMPTS, type LayoutMode } from './layoutMode.ts';
+import type { AppSettings, ProjectState } from '../types/studio.ts';
 
 export type PromptDeviceTarget = LayoutMode | 'all';
 

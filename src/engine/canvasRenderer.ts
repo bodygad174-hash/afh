@@ -26,6 +26,14 @@ import type {
   TransitionType,
   VideoStyle,
 } from '../types/studio';
+import {
+  drawCornerWatermarkClean,
+  drawWhiteboardVectorShapes,
+  drawWordByWordProgressiveText,
+  renderBrandedIntroFrame,
+  renderBrandedOutroFrame,
+  renderSimulationWidget,
+} from './simulationRenderer';
 
 interface PenTarget {
   x: number;
@@ -444,6 +452,10 @@ function drawProgressiveImage(
     return { tipX: left + drawW * activeSweep, tipY: scanY };
   }
 
+  if (revealMode === 'standard' && p >= 0.999) {
+    // Allow subtle Ken Burns motion when called with full progress
+  }
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(left - 14, top - 14, (drawW + 28) * p, drawH + 28);
@@ -453,6 +465,44 @@ function drawProgressiveImage(
 
   const scanY = centerY + Math.sin(p * Math.PI * 10) * (drawH * 0.28);
   return { tipX: left + drawW * p, tipY: scanY };
+}
+
+function drawKenBurnsAnimatedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  centerX: number,
+  centerY: number,
+  maxW: number,
+  maxH: number,
+  rawProgress: number
+): void {
+  if (!img.complete || img.naturalWidth <= 0) return;
+  const p = clamp01(rawProgress);
+  const ratio = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const baseW = img.naturalWidth * ratio;
+  const baseH = img.naturalHeight * ratio;
+  const left = centerX - baseW / 2;
+  const top = centerY - baseH / 2;
+  const radius = Math.max(12, Math.min(22, Math.min(baseW, baseH) * 0.05));
+  const zoom = lerp(1.0, 1.09, easeInOutCubic(p));
+  const panX = lerp(-baseW * 0.018, baseW * 0.018, p);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(left, top, baseW, baseH, radius);
+  ctx.clip();
+  ctx.translate(centerX + panX, centerY);
+  ctx.scale(zoom, zoom);
+  ctx.drawImage(img, -baseW / 2, -baseH / 2, baseW, baseH);
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(22, 119, 255, 0.26)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(left, top, baseW, baseH, radius);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawProgressiveVideo(
@@ -1059,6 +1109,8 @@ function renderSceneLayer(
   const hasHeadline = scene.headline.trim().length > 0;
   const hasSubline = scene.subline.trim().length > 0;
   const hasCallout = Boolean(scene.callout && scene.callout.trim().length > 0);
+  const hasSimulation = Boolean(scene.simulation);
+  const hasWhiteboardShapes = Boolean(scene.whiteboardShapes && scene.whiteboardShapes.length > 0);
   const hasCustomSketch = Boolean(scene.customStrokes && scene.customStrokes.length > 0);
   const hasCustomVideo = Boolean(scene.customVideoDataUrl && assets.sceneVideo);
   const hasCustomImage = Boolean(
@@ -1074,7 +1126,8 @@ function renderSceneLayer(
       scene.layout === 'logo-top-text-bottom' ||
       hasCustomSketch ||
       hasCustomImage ||
-      hasCustomVideo);
+      hasCustomVideo ||
+      hasWhiteboardShapes);
 
   const baseScale = isPortrait
     ? Math.min(w / 1080, stageH / 1450)
@@ -1095,6 +1148,67 @@ function renderSceneLayer(
 
   const calloutBoxW = Math.round(Math.min(w * 0.82, (isPortrait ? 820 : 620) * s));
   const calloutBoxH = Math.round(Math.min(stageH * 0.24, (isPortrait ? 196 : 108) * s));
+
+  // If this scene holds a dedicated self-playing Educational Simulation, give it prime stage space!
+  if (hasSimulation && scene.simulation) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, topY + 2, w, Math.max(40, bottomLineY - topY - 4));
+    ctx.clip();
+    applyTransitionTransform(ctx, w, h, stageTop, stageBottom, transition, enterProgress, exitFade);
+
+    let headY = stageTop + 26 * s;
+    if (scene.badgeText?.trim()) {
+      const bFontPx = Math.round(Math.max(12, 16 * s));
+      ctx.font = `800 ${bFontPx}px "Cairo", sans-serif`;
+      const bw = Math.min(w * 0.6, ctx.measureText(scene.badgeText.trim()).width + 32);
+      const bGrad = ctx.createLinearGradient(cx - bw / 2, headY, cx + bw / 2, headY);
+      bGrad.addColorStop(0, '#1677FF');
+      bGrad.addColorStop(1, '#00E6C7');
+      ctx.fillStyle = bGrad;
+      ctx.beginPath();
+      ctx.roundRect(cx - bw / 2, headY - 12, bw, 28, 8);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(scene.badgeText.trim(), cx, headY + 2);
+      headY += 34;
+    }
+
+    if (hasHeadline) {
+      drawProgressiveTextLine(
+        ctx,
+        scene.headline,
+        cx,
+        headY + headlinePx * 0.4,
+        headlineFont,
+        scene.headlineColor === 'accent' ? palette.accentInk : palette.primaryInk,
+        dir,
+        Math.min(1, phases.headlineProgress * 2.2),
+        w * 0.86
+      );
+      headY += headlinePx * 1.15;
+    }
+
+    const simPadX = Math.round(w * (isPortrait ? 0.06 : 0.08));
+    const simTop = headY + 8;
+    const simH = Math.max(220, stageBottom - simTop - 16);
+    const simTip = renderSimulationWidget(
+      ctx,
+      scene.simulation,
+      { x: simPadX, y: simTop, w: w - simPadX * 2, h: simH },
+      phases.rawProgress,
+      dir
+    );
+    ctx.restore();
+
+    if (options.showPen && brand.showPenHand !== false && simTip && phases.rawProgress < 0.92) {
+      const penScale = Math.max(0.55, Math.min(1.4, minDim / 850));
+      drawPenHand(ctx, simTip.tipX, simTip.tipY, 18, brand, palette, penScale, assets.penImg);
+    }
+    return;
+  }
 
   interface SlotItem {
     key: 'logoOrIcon' | 'headline' | 'subline' | 'divider' | 'bottomIcon' | 'callout' | 'miniAccent';
@@ -1120,7 +1234,7 @@ function renderSceneLayer(
     slots.push({ key: 'divider', height: Math.max(14, 24 * s) });
   }
   if (hasIcon && !iconFirst) {
-    slots.push({ key: 'bottomIcon', height: mainIconSize });
+    slots.push({ key: 'bottomIcon', height: hasWhiteboardShapes ? mainIconSize * 1.35 : mainIconSize });
   }
   if (hasCallout) {
     slots.push({ key: 'callout', height: calloutBoxH });
@@ -1162,6 +1276,25 @@ function renderSceneLayer(
   ctx.clip();
   applyTransitionTransform(ctx, w, h, stageTop, stageBottom, transition, enterProgress, exitFade);
 
+  if (scene.badgeText?.trim()) {
+    const badgeY = stageTop + 14;
+    ctx.save();
+    ctx.font = `800 ${Math.round(Math.max(12, 15 * s))}px "Cairo", sans-serif`;
+    const bw = Math.min(w * 0.65, ctx.measureText(scene.badgeText.trim()).width + 28);
+    const bGrad = ctx.createLinearGradient(cx - bw / 2, badgeY, cx + bw / 2, badgeY);
+    bGrad.addColorStop(0, '#1677FF');
+    bGrad.addColorStop(1, '#00E6C7');
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.roundRect(cx - bw / 2, badgeY, bw, 26, 7);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(scene.badgeText.trim(), cx, badgeY + 13);
+    ctx.restore();
+  }
+
   if (yMap.logoOrIcon !== undefined) {
     let iconTip: { tipX: number; tipY: number } | null = null;
     if (scene.layout === 'logo-top-text-bottom') {
@@ -1189,17 +1322,38 @@ function renderSceneLayer(
         palette.isDark
       );
     } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
-      iconTip = drawProgressiveImage(
+      if (scene.visualMode === 'animated-image' && assets.sceneImg) {
+        drawKenBurnsAnimatedImage(
+          ctx,
+          assets.sceneImg,
+          cx,
+          yMap.logoOrIcon,
+          mainIconSize * 1.65 * compress,
+          mainIconSize * 1.3 * compress,
+          phases.rawProgress
+        );
+      } else {
+        iconTip = drawProgressiveImage(
+          ctx,
+          assets.sceneImg || assets.beforeImg!,
+          cx,
+          yMap.logoOrIcon,
+          mainIconSize * 1.45 * compress,
+          mainIconSize * 1.15 * compress,
+          phases.iconProgress,
+          palette.isDark,
+          effectiveRevealMode,
+          assets.beforeImg
+        );
+      }
+    } else if (hasWhiteboardShapes && scene.whiteboardShapes) {
+      const boxW = Math.min(w * 0.78, mainIconSize * 2.1 * compress);
+      const boxH = mainIconSize * 1.15 * compress;
+      iconTip = drawWhiteboardVectorShapes(
         ctx,
-        assets.sceneImg || assets.beforeImg!,
-        cx,
-        yMap.logoOrIcon,
-        mainIconSize * 1.45 * compress,
-        mainIconSize * 1.15 * compress,
-        phases.iconProgress,
-        palette.isDark,
-        effectiveRevealMode,
-        assets.beforeImg
+        scene.whiteboardShapes,
+        { x: cx - boxW / 2, y: yMap.logoOrIcon - boxH / 2, w: boxW, h: boxH },
+        phases.iconProgress
       );
     } else if (hasCustomSketch && scene.customStrokes) {
       iconTip = drawProgressiveStrokes(
@@ -1242,18 +1396,33 @@ function renderSceneLayer(
     const lowerHead = scene.headline.trim().toLowerCase();
     const headlineDir =
       lowerHead === 'afh ai' || lowerHead === 'afh studio' ? 'ltr' : dir;
-    const hTip = drawProgressiveTextLine(
-      ctx,
-      scene.headline,
-      cx,
-      yMap.headline,
-      headlineFont,
-      headlineColor,
-      headlineDir,
-      phases.headlineProgress,
-      w * 0.86,
-      headlineHighlight
-    );
+    const hTip =
+      scene.wordTimings && scene.wordTimings.length > 0 && scene.visualMode === 'whiteboard'
+        ? drawWordByWordProgressiveText(
+            ctx,
+            scene.headline,
+            scene.wordTimings,
+            localTimeSec,
+            cx,
+            yMap.headline,
+            headlineFont,
+            headlineColor,
+            headlineDir,
+            phases.headlineProgress,
+            w * 0.86
+          )
+        : drawProgressiveTextLine(
+            ctx,
+            scene.headline,
+            cx,
+            yMap.headline,
+            headlineFont,
+            headlineColor,
+            headlineDir,
+            phases.headlineProgress,
+            w * 0.86,
+            headlineHighlight
+          );
     if (captionStyle === 'underline-marker' && phases.headlineProgress > 0.05) {
       const markerW = Math.min(w * 0.68, Math.max(140, scene.headline.length * headlinePx * 0.44));
       drawProgressiveDivider(
@@ -1273,22 +1442,37 @@ function renderSceneLayer(
   }
 
   if (yMap.subline !== undefined) {
-    const sTip = drawProgressiveTextLine(
-      ctx,
-      scene.subline,
-      cx,
-      yMap.subline,
-      sublineFont,
-      sublineColor,
-      dir,
-      phases.sublineProgress,
-      w * 0.84,
-      captionStyle === 'highlight-box'
-        ? palette.isDark
-          ? 'rgba(255, 255, 255, 0.08)'
-          : 'rgba(15, 43, 70, 0.06)'
-        : undefined
-    );
+    const sTip =
+      scene.wordTimings && scene.wordTimings.length > 0 && scene.visualMode === 'whiteboard'
+        ? drawWordByWordProgressiveText(
+            ctx,
+            scene.subline,
+            scene.wordTimings,
+            localTimeSec,
+            cx,
+            yMap.subline,
+            sublineFont,
+            sublineColor,
+            dir,
+            phases.sublineProgress,
+            w * 0.84
+          )
+        : drawProgressiveTextLine(
+            ctx,
+            scene.subline,
+            cx,
+            yMap.subline,
+            sublineFont,
+            sublineColor,
+            dir,
+            phases.sublineProgress,
+            w * 0.84,
+            captionStyle === 'highlight-box'
+              ? palette.isDark
+                ? 'rgba(255, 255, 255, 0.08)'
+                : 'rgba(15, 43, 70, 0.06)'
+              : undefined
+          );
     if (phases.activeStage === 'subline' && sTip) {
       activePenTip = sTip;
     }
@@ -1325,17 +1509,38 @@ function renderSceneLayer(
         palette.isDark
       );
     } else if (hasCustomImage && (assets.sceneImg || assets.beforeImg)) {
-      iconTip = drawProgressiveImage(
+      if (scene.visualMode === 'animated-image' && assets.sceneImg) {
+        drawKenBurnsAnimatedImage(
+          ctx,
+          assets.sceneImg,
+          cx,
+          yMap.bottomIcon,
+          mainIconSize * 1.65 * compress,
+          mainIconSize * 1.3 * compress,
+          phases.rawProgress
+        );
+      } else {
+        iconTip = drawProgressiveImage(
+          ctx,
+          assets.sceneImg || assets.beforeImg!,
+          cx,
+          yMap.bottomIcon,
+          mainIconSize * 1.45 * compress,
+          mainIconSize * 1.15 * compress,
+          phases.iconProgress,
+          palette.isDark,
+          effectiveRevealMode,
+          assets.beforeImg
+        );
+      }
+    } else if (hasWhiteboardShapes && scene.whiteboardShapes) {
+      const boxW = Math.min(w * 0.8, mainIconSize * 2.15 * compress);
+      const boxH = mainIconSize * 1.25 * compress;
+      iconTip = drawWhiteboardVectorShapes(
         ctx,
-        assets.sceneImg || assets.beforeImg!,
-        cx,
-        yMap.bottomIcon,
-        mainIconSize * 1.45 * compress,
-        mainIconSize * 1.15 * compress,
-        phases.iconProgress,
-        palette.isDark,
-        effectiveRevealMode,
-        assets.beforeImg
+        scene.whiteboardShapes,
+        { x: cx - boxW / 2, y: yMap.bottomIcon - boxH / 2, w: boxW, h: boxH },
+        phases.iconProgress
       );
     } else if (hasCustomSketch && scene.customStrokes) {
       iconTip = drawProgressiveStrokes(
@@ -1520,42 +1725,64 @@ export function renderWhiteboardFrame(
   }
 
   const { entry, localTimeSec } = active;
+
+  // Branded AFH AI Intro & Outro full-frame rendering
+  if (entry.scene.introOutroKind === 'intro' || entry.scene.visualMode === 'intro') {
+    renderBrandedIntroFrame(
+      ctx,
+      w,
+      h,
+      activePhases.rawProgress,
+      entry.scene.headline || project.title,
+      entry.scene.subline || 'AFH AI',
+      assets.logoImg
+    );
+    return { activeSceneIndex: entry.sceneIndex, totalDurationSec };
+  }
+
+  if (entry.scene.introOutroKind === 'outro' || entry.scene.visualMode === 'outro') {
+    renderBrandedOutroFrame(ctx, w, h, activePhases.rawProgress, brand, assets.logoImg);
+    return { activeSceneIndex: entry.sceneIndex, totalDurationSec };
+  }
+
   const sceneTransition = entry.scene.transition ?? brand.defaultTransition ?? 'fade';
 
   // Cross-transition: animate outgoing scene cleanly underneath while incoming scene enters
   if (entry.sceneIndex > 0 && activePhases.enterProgress < 1 && sceneTransition !== 'none') {
     const prevEntry = entries[entry.sceneIndex - 1];
     const prevDur = prevEntry.endSec - prevEntry.startSec;
-    const outgoingTransition: TransitionType =
-      sceneTransition === 'wipe'
-        ? 'none'
-        : sceneTransition === 'zoom-in'
-          ? 'zoom-out'
-          : sceneTransition === 'zoom-out'
-            ? 'zoom-in'
-            : sceneTransition;
-    renderSceneLayer(
-      ctx,
-      w,
-      h,
-      topY,
-      bottomLineY,
-      brand,
-      style,
-      palette,
-      prevEntry.scene,
-      prevDur * 0.88,
-      prevDur,
-      assets,
-      {
-        showPen: false,
-        transitionOverride: {
-          transition: outgoingTransition,
-          enterProgress: 1,
-          exitFade: sceneTransition === 'wipe' ? 0 : activePhases.enterProgress,
-        },
-      }
-    );
+    if (!prevEntry.scene.introOutroKind) {
+      const outgoingTransition: TransitionType =
+        sceneTransition === 'wipe'
+          ? 'none'
+          : sceneTransition === 'zoom-in'
+            ? 'zoom-out'
+            : sceneTransition === 'zoom-out'
+              ? 'zoom-in'
+              : sceneTransition;
+      renderSceneLayer(
+        ctx,
+        w,
+        h,
+        topY,
+        bottomLineY,
+        brand,
+        style,
+        palette,
+        prevEntry.scene,
+        prevDur * 0.88,
+        prevDur,
+        assets,
+        {
+          showPen: false,
+          transitionOverride: {
+            transition: outgoingTransition,
+            enterProgress: 1,
+            exitFade: sceneTransition === 'wipe' ? 0 : activePhases.enterProgress,
+          },
+        }
+      );
+    }
   }
 
   renderSceneLayer(
@@ -1574,27 +1801,18 @@ export function renderWhiteboardFrame(
     { showPen: true }
   );
 
-  // Subtle non-intrusive logo watermark in bottom-left bar preserving exact natural aspect ratio
-  if (
-    brand.showFrameLines &&
-    assets.logoImg &&
-    assets.logoImg.complete &&
-    assets.logoImg.naturalWidth > 0 &&
-    assets.logoImg.naturalHeight > 0 &&
-    entry.scene.layout !== 'logo-top-text-bottom'
-  ) {
-    const minDim = Math.min(w, h);
-    const barInset = Math.round(Math.max(24, w * 0.04));
-    const maxWmH = Math.max(20, Math.min(40, (h - bottomLineY) * 0.62));
-    const ratio = assets.logoImg.naturalWidth / assets.logoImg.naturalHeight;
-    const drawH = maxWmH;
-    const drawW = drawH * ratio;
-    const wmY = (bottomLineY + h) / 2 - drawH / 2;
-    const wmX = Math.max(barInset, Math.round(minDim * 0.035));
-    ctx.save();
-    ctx.globalAlpha = 0.82;
-    ctx.drawImage(assets.logoImg, wmX, wmY, drawW, drawH);
-    ctx.restore();
+  // Subtle non-intrusive corner watermark at 25-35% opacity with automatic dark-bg removal
+  if (entry.scene.layout !== 'logo-top-text-bottom') {
+    drawCornerWatermarkClean(
+      ctx,
+      w,
+      h,
+      topY,
+      bottomLineY,
+      assets.logoImg,
+      brand.watermarkOpacity ?? 0.3,
+      brand.removeDarkLogoBg !== false
+    );
   }
 
   return {

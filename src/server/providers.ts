@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type { AIProviderId, GroundingSource } from '../types/studio.ts';
+import { inferAttachmentMimeType } from '../utils/modelRegistry.ts';
 
 export interface ProviderChatInput {
   provider: AIProviderId;
@@ -61,13 +62,17 @@ export function resolveEffectiveProviderKey(
   }
 }
 
-export function createGeminiClient(apiKeyOverride?: string | null) {
+export function createGeminiClient(
+  apiKeyOverride?: string | null,
+  options?: { apiVersion?: string }
+) {
   const apiKey = resolveEffectiveProviderKey('gemini', apiKeyOverride);
   if (!apiKey) {
     throw new Error('PROVIDER_UNCONFIGURED:GEMINI_API_KEY');
   }
   return new GoogleGenAI({
     apiKey,
+    ...(options?.apiVersion ? { apiVersion: options.apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -96,22 +101,93 @@ function getOpenAICompatConfig(
   throw new Error('PROVIDER_UNCONFIGURED:UNSUPPORTED_LOCAL_API');
 }
 
-function decodeAttachmentAsTextIfReadable(att: {
+const GEMINI_INLINE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'image/gif',
+]);
+
+export function isGeminiNativeInlineMime(mimeType: string): boolean {
+  const mime = mimeType.toLowerCase();
+  if (GEMINI_INLINE_IMAGE_MIMES.has(mime)) return true;
+  if (mime === 'application/pdf') return true;
+  if (mime.startsWith('audio/') || mime.startsWith('video/')) return true;
+  return false;
+}
+
+export function decodeAttachmentAsTextIfReadable(att: {
   name?: string;
   mimeType?: string;
   dataBase64?: string;
 }): string | null {
-  if (!att.dataBase64 || !att.mimeType) return null;
-  const mime = att.mimeType.toLowerCase();
-  if (mime.startsWith('text/') || mime === 'application/json') {
-    try {
-      const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf-8').slice(0, 24_000);
-      return `[Attached file: ${att.name || 'document'} (${mime})]\n${decoded}`;
-    } catch {
+  if (!att.dataBase64) return null;
+  const mime = inferAttachmentMimeType(att.name, att.mimeType);
+  if (isGeminiNativeInlineMime(mime)) return null;
+
+  const isExplicitTextMime =
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'image/svg+xml' ||
+    mime.endsWith('+json') ||
+    mime.endsWith('+xml');
+
+  try {
+    const buf = Buffer.from(att.dataBase64, 'base64');
+    if (buf.length === 0) return null;
+    // Reject obvious binary payloads containing null bytes when MIME is unknown/binary
+    if (!isExplicitTextMime && buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
       return null;
     }
+    const decoded = buf.toString('utf-8');
+    if (!isExplicitTextMime) {
+      const replacementCount = (decoded.match(/\uFFFD/g) || []).length;
+      if (replacementCount > Math.max(2, decoded.length * 0.02)) {
+        return null;
+      }
+    }
+    const clipped = decoded.slice(0, 32_000);
+    return `[Attached file: ${att.name || 'document'} (${mime})]\n${clipped}`;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+export function buildSafeGeminiAttachmentParts(
+  attachments: Array<{ name?: string; mimeType?: string; dataBase64?: string }>
+): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [];
+  for (const att of attachments) {
+    const resolvedMime = inferAttachmentMimeType(att.name, att.mimeType);
+    if (att.dataBase64 && isGeminiNativeInlineMime(resolvedMime)) {
+      parts.push({
+        inlineData: {
+          mimeType: resolvedMime,
+          data: String(att.dataBase64),
+        },
+      });
+      continue;
+    }
+
+    const decodedText = decodeAttachmentAsTextIfReadable(att);
+    if (decodedText) {
+      parts.push({ text: decodedText });
+      continue;
+    }
+
+    if (att.dataBase64 || att.name) {
+      const approxBytes = att.dataBase64
+        ? Math.floor((att.dataBase64.length * 3) / 4)
+        : 0;
+      parts.push({
+        text: `[Attached file: ${att.name || 'file'} | Type: ${resolvedMime}${approxBytes > 0 ? ` | Size: ${approxBytes} bytes` : ''}]`,
+      });
+    }
+  }
+  return parts;
 }
 
 export async function streamProviderChat(
@@ -135,20 +211,8 @@ export async function streamProviderChat(
       {
         text: `Conversation history:\n${historyText || '(Inspect attached files)'}\n\nLatest User Request: "${latestUserMsg}"`,
       },
+      ...buildSafeGeminiAttachmentParts(attachments),
     ];
-
-    for (const att of attachments) {
-      if (att.dataBase64 && att.mimeType) {
-        parts.push({
-          inlineData: {
-            mimeType: String(att.mimeType),
-            data: String(att.dataBase64),
-          },
-        });
-      } else if (att.name) {
-        parts.push({ text: `[Attached file reference: ${att.name} (${att.mimeType || 'file'})]` });
-      }
-    }
 
     const tools = useWebSearch ? [{ googleSearch: {} }] : undefined;
     const stream = await ai.models.generateContentStream({

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   AudioLines,
   Bookmark,
   Brain,
@@ -51,10 +53,13 @@ import type {
   SavedPromptRecord,
   ToolConfigRecord,
 } from '../types/studio';
+import { groupChatSessionsByDate, type ChatHistoryFilter } from '../utils/chatHelpers';
 import type { LayoutMode } from '../utils/layoutMode';
 import {
   checkAttachmentCompatibility,
   DEFAULT_PUBLIC_MODELS,
+  findCompatibleModelForAttachments,
+  inferAttachmentMimeType,
 } from '../utils/modelRegistry';
 import { AFHLogo, AFHModelBadgeIcon } from './AFHLogo';
 import { MarkdownMessage } from './MarkdownMessage';
@@ -64,6 +69,7 @@ interface AIChatWorkspaceProps {
   language: UILanguage;
   models: AIModelInfo[];
   selectedModelId: string;
+  onSelectModel?: (modelId: string) => void;
   modelSwitchNotice?: string | null;
   onDismissModelSwitchNotice?: () => void;
   sessions: ChatSession[];
@@ -72,6 +78,7 @@ interface AIChatWorkspaceProps {
   onNewChat: () => void;
   onDeleteSession: (id: string) => void;
   onTogglePinSession: (id: string) => void;
+  onToggleArchiveSession?: (id: string) => void;
   onRenameSession: (id: string, title: string) => void;
   onSendMessage: (
     text: string,
@@ -159,6 +166,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   language,
   models,
   selectedModelId,
+  onSelectModel,
   modelSwitchNotice,
   onDismissModelSwitchNotice,
   sessions,
@@ -167,6 +175,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   onNewChat,
   onDeleteSession,
   onTogglePinSession,
+  onToggleArchiveSession,
   onRenameSession,
   onSendMessage,
   onStopGeneration,
@@ -220,12 +229,15 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   onDeletePrompt,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [drawerFilter, setDrawerFilter] = useState<ChatHistoryFilter>('active');
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [fileAlert, setFileAlert] = useState<string | null>(null);
+  const [suggestedModelId, setSuggestedModelId] = useState<string | null>(null);
+  const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null);
   const [forceVideoMode, setForceVideoMode] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showPromptsMenu, setShowPromptsMenu] = useState(false);
@@ -252,32 +264,27 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession.messages.length, isSending]);
 
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return q
-      ? sessions.filter(
-          (s) =>
-            s.title.toLowerCase().includes(q) ||
-            s.messages.some((m) => m.content.toLowerCase().includes(q))
-        )
-      : sessions;
-  }, [sessions, searchQuery]);
+  const groupedDrawerSessions = useMemo(
+    () =>
+      groupChatSessionsByDate(sessions, {
+        filter: drawerFilter,
+        searchQuery,
+        language,
+      }),
+    [sessions, drawerFilter, searchQuery, language]
+  );
+
+  const archivedCount = useMemo(
+    () => sessions.filter((s) => Boolean(s.isArchived)).length,
+    [sessions]
+  );
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     setFileAlert(null);
-
-    const compatibility = checkAttachmentCompatibility(
-      activeModel,
-      files.map((f) => ({ name: f.name, mimeType: f.type || 'application/octet-stream' }))
-    );
-
-    if (!compatibility.compatible) {
-      setFileAlert(isAr ? compatibility.reasonAr : compatibility.reasonEn);
-      e.target.value = '';
-      return;
-    }
+    setSuggestedModelId(null);
+    setAutoSwitchNotice(null);
 
     const loaded: ChatAttachment[] = [];
     let skippedBig = 0;
@@ -300,7 +307,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
       loaded.push({
         id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: file.name,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: inferAttachmentMimeType(file.name, file.type),
         sizeBytes: file.size,
         dataBase64: base64 || undefined,
         status: base64 ? 'ready' : 'error',
@@ -315,7 +322,34 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
       );
     }
 
-    setAttachments((prev) => [...prev, ...loaded].slice(0, 5));
+    if (loaded.length === 0) {
+      e.target.value = '';
+      return;
+    }
+
+    const nextAttachments = [...attachments, ...loaded].slice(0, 5);
+    const compatibility = checkAttachmentCompatibility(activeModel, nextAttachments);
+
+    if (!compatibility.compatible) {
+      const compatibleModel = findCompatibleModelForAttachments(catalog, nextAttachments);
+      if (compatibleModel && onSelectModel) {
+        setAttachments(nextAttachments);
+        onSelectModel(compatibleModel.id);
+        setAutoSwitchNotice(
+          isAr
+            ? `تم التبديل تلقائياً إلى ${compatibleModel.name} لدعم الملفات المرفقة.`
+            : `Switched automatically to ${compatibleModel.name} to support your attached file(s).`
+        );
+        e.target.value = '';
+        return;
+      }
+      setFileAlert(isAr ? compatibility.reasonAr : compatibility.reasonEn);
+      setSuggestedModelId(compatibleModel?.id ?? null);
+      e.target.value = '';
+      return;
+    }
+
+    setAttachments(nextAttachments);
     e.target.value = '';
   };
 
@@ -325,6 +359,8 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
 
     const compatibility = checkAttachmentCompatibility(activeModel, attachments);
     if (!compatibility.compatible) {
+      const compatibleModel = findCompatibleModelForAttachments(catalog, attachments);
+      setSuggestedModelId(compatibleModel?.id ?? null);
       setFileAlert(isAr ? compatibility.reasonAr : compatibility.reasonEn);
       return;
     }
@@ -337,6 +373,8 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     setForceVideoMode(false);
     setShowToolsMenu(false);
     setFileAlert(null);
+    setSuggestedModelId(null);
+    setAutoSwitchNotice(null);
     await onSendMessage(textToSend, filesToSend, {
       forceVideo: videoFlag,
       webSearch: webSearchEnabled,
@@ -542,6 +580,37 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 <Plus className="w-4 h-4 text-[#00D5FF]" />
                 <span>{copy.chat.newChat}</span>
               </button>
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#101A30] border border-slate-800">
+                {(
+                  [
+                    { id: 'active', label: isAr ? 'الكل' : 'All' },
+                    { id: 'pinned', label: isAr ? 'المثبتة' : 'Pinned' },
+                    {
+                      id: 'archived',
+                      label: isAr
+                        ? archivedCount > 0
+                          ? `الأرشيف (${archivedCount})`
+                          : 'الأرشيف'
+                        : archivedCount > 0
+                          ? `Archive (${archivedCount})`
+                          : 'Archive',
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDrawerFilter(tab.id)}
+                    className={`py-1 px-1.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer truncate ${
+                      drawerFilter === tab.id
+                        ? 'bg-[#1677FF] text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
                 <input
@@ -555,103 +624,135 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1">
-              {filteredSessions.map((session) => {
-                const isActive = session.id === activeSession.id;
-                const isRenaming = renamingSessionId === session.id;
-                const isConfirming = confirmDeleteId === session.id;
-                return (
-                  <div
-                    key={session.id}
-                    className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs ${
-                      isActive
-                        ? 'bg-[#1677FF]/25 text-white font-bold border border-[#00D5FF]/40'
-                        : 'text-slate-200 hover:bg-[#101A30]'
-                    }`}
-                  >
-                    {isRenaming ? (
-                      <div className="flex-1 flex items-center gap-1 min-w-0">
-                        <input
-                          type="text"
-                          value={renameDraft}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          autoFocus
-                          className="flex-1 min-w-0 rounded bg-[#080D19] border border-[#00D5FF] px-1.5 py-0.5 text-xs text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRenameSession(session.id, renameDraft.trim() || session.title);
-                            setRenamingSessionId(null);
-                          }}
-                          className="p-1 text-[#00E6C7] cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectSession(session.id);
-                            onCloseMobileDrawer?.();
-                          }}
-                          className="flex-1 text-start truncate cursor-pointer"
-                        >
-                          {session.title || copy.chat.newChat}
-                        </button>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onTogglePinSession(session.id)}
-                            aria-label={isAr ? 'تثبيت' : 'Pin'}
-                            className="p-1 text-slate-300 cursor-pointer"
-                          >
-                            {session.isPinned ? (
-                              <PinOff className="w-3 h-3 text-[#00E6C7]" />
-                            ) : (
-                              <Pin className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingSessionId(session.id);
-                              setRenameDraft(session.title || '');
-                            }}
-                            aria-label={isAr ? 'إعادة تسمية' : 'Rename'}
-                            className="p-1 text-slate-300 cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                          </button>
-                          {isConfirming ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
+              {groupedDrawerSessions.map((group) => (
+                <div key={group.key} className="space-y-1">
+                  <p className="px-2 text-[10px] font-bold text-slate-400">{group.label}</p>
+                  {group.sessions.map((session) => {
+                    const isActive = session.id === activeSession.id;
+                    const isRenaming = renamingSessionId === session.id;
+                    const isConfirming = confirmDeleteId === session.id;
+                    return (
+                      <div
+                        key={session.id}
+                        className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs ${
+                          isActive
+                            ? 'bg-[#1677FF]/25 text-white font-bold border border-[#00D5FF]/40'
+                            : 'text-slate-200 hover:bg-[#101A30]'
+                        }`}
+                      >
+                        {isRenaming ? (
+                          <div className="flex-1 flex items-center gap-1 min-w-0">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              autoFocus
+                              className="flex-1 min-w-0 rounded bg-[#080D19] border border-[#00D5FF] px-1.5 py-0.5 text-xs text-white"
+                            />
                             <button
                               type="button"
                               onClick={() => {
-                                onDeleteSession(session.id);
-                                setConfirmDeleteId(null);
+                                onRenameSession(session.id, renameDraft.trim() || session.title);
+                                setRenamingSessionId(null);
                               }}
-                              className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px]"
+                              className="p-1 text-[#00E6C7] cursor-pointer"
                             >
-                              {isAr ? 'حذف' : 'Delete'}
+                              <Check className="w-3.5 h-3.5" />
                             </button>
-                          ) : (
+                          </div>
+                        ) : (
+                          <>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(session.id)}
-                              aria-label={isAr ? 'حذف' : 'Delete'}
-                              className="p-1 text-slate-300 cursor-pointer"
+                              onClick={() => {
+                                onSelectSession(session.id);
+                                onCloseMobileDrawer?.();
+                              }}
+                              className="flex-1 text-start truncate cursor-pointer"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              {session.title || copy.chat.newChat}
                             </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onTogglePinSession(session.id)}
+                                aria-label={isAr ? 'تثبيت' : 'Pin'}
+                                className="p-1 text-slate-300 cursor-pointer"
+                              >
+                                {session.isPinned ? (
+                                  <PinOff className="w-3 h-3 text-[#00E6C7]" />
+                                ) : (
+                                  <Pin className="w-3 h-3" />
+                                )}
+                              </button>
+                              {onToggleArchiveSession && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleArchiveSession(session.id)}
+                                  aria-label={
+                                    session.isArchived
+                                      ? isAr
+                                        ? 'استعادة'
+                                        : 'Unarchive'
+                                      : isAr
+                                        ? 'أرشفة'
+                                        : 'Archive'
+                                  }
+                                  className="p-1 text-slate-300 cursor-pointer"
+                                >
+                                  {session.isArchived ? (
+                                    <ArchiveRestore className="w-3 h-3 text-[#00E6C7]" />
+                                  ) : (
+                                    <Archive className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingSessionId(session.id);
+                                  setRenameDraft(session.title || '');
+                                }}
+                                aria-label={isAr ? 'إعادة تسمية' : 'Rename'}
+                                className="p-1 text-slate-300 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              {isConfirming ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteSession(session.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px]"
+                                >
+                                  {isAr ? 'حذف' : 'Delete'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(session.id)}
+                                  aria-label={isAr ? 'حذف' : 'Delete'}
+                                  className="p-1 text-slate-300 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+              {groupedDrawerSessions.length === 0 && (
+                <p className="text-center text-[11px] text-slate-400 py-4">
+                  {copy.chat.noHistoryMatch}
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -763,15 +864,37 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              data-testid="export-chat-markdown-btn"
-              onClick={handleExportMarkdown}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101A30] hover:border-[#00D5FF] text-[11px] font-bold text-[#1677FF] dark:text-[#00D5FF] cursor-pointer shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{isAr ? 'تصدير (.md)' : 'Export .md'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onToggleArchiveSession && (
+                <button
+                  type="button"
+                  data-testid="archive-active-chat-btn"
+                  onClick={() => onToggleArchiveSession(activeSession.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101A30] hover:border-[#00D5FF] text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  {activeSession.isArchived ? (
+                    <>
+                      <ArchiveRestore className="w-3.5 h-3.5 text-[#00E6C7]" />
+                      <span>{isAr ? 'استعادة' : 'Unarchive'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5 text-[#1677FF] dark:text-[#00D5FF]" />
+                      <span>{isAr ? 'أرشفة' : 'Archive'}</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="export-chat-markdown-btn"
+                onClick={handleExportMarkdown}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101A30] hover:border-[#00D5FF] text-[11px] font-bold text-[#1677FF] dark:text-[#00D5FF] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isAr ? 'تصدير (.md)' : 'Export .md'}</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -1139,16 +1262,20 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           }`}
         >
           <div className="max-w-3xl mx-auto space-y-2 relative">
-            {modelSwitchNotice && (
+            {(modelSwitchNotice || autoSwitchNotice) && (
               <div
                 role="status"
+                data-testid="model-switch-notice"
                 className="rounded-lg bg-[#875BFF]/10 border border-[#875BFF]/30 px-3 py-1.5 text-xs text-[#875BFF] dark:text-purple-300 flex items-center justify-between gap-2"
               >
-                <span>{modelSwitchNotice}</span>
-                {onDismissModelSwitchNotice && (
+                <span>{autoSwitchNotice || modelSwitchNotice}</span>
+                {(onDismissModelSwitchNotice || autoSwitchNotice) && (
                   <button
                     type="button"
-                    onClick={onDismissModelSwitchNotice}
+                    onClick={() => {
+                      setAutoSwitchNotice(null);
+                      onDismissModelSwitchNotice?.();
+                    }}
                     aria-label={isAr ? 'إخفاء التنبيه' : 'Dismiss'}
                     className="p-0.5 hover:opacity-75 cursor-pointer"
                   >
@@ -1196,13 +1323,39 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
             )}
 
             {(chatError || voiceError || fileAlert) && (
-              <p
+              <div
                 role="alert"
-                className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5"
+                className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-2"
               >
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{chatError || voiceError || fileAlert}</span>
-              </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{chatError || voiceError || fileAlert}</span>
+                </div>
+                {fileAlert && suggestedModelId && onSelectModel && (
+                  <button
+                    type="button"
+                    data-testid="switch-compatible-model-btn"
+                    onClick={() => {
+                      const targetModel = catalog.find((m) => m.id === suggestedModelId);
+                      onSelectModel(suggestedModelId);
+                      setFileAlert(null);
+                      setSuggestedModelId(null);
+                      if (targetModel) {
+                        setAutoSwitchNotice(
+                          isAr
+                            ? `تم التبديل إلى ${targetModel.name} لدعم الملفات المرفقة.`
+                            : `Switched to ${targetModel.name} for your attachment.`
+                        );
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-[#1677FF] text-white text-[11px] font-bold hover:bg-[#1677FF]/90 cursor-pointer shrink-0"
+                  >
+                    {isAr
+                      ? `التبديل إلى ${catalog.find((m) => m.id === suggestedModelId)?.name || 'AFH Vision'}`
+                      : `Switch to ${catalog.find((m) => m.id === suggestedModelId)?.name || 'AFH Vision'}`}
+                  </button>
+                )}
+              </div>
             )}
 
             {(webSearchEnabled || forceVideoMode || codeAssistEnabled || isTemporaryChat) && (
@@ -1510,14 +1663,14 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept="image/*,application/pdf,audio/*,video/*,.txt,.md,.csv,.json,.doc,.docx"
+                    accept="*/*"
                     onChange={handleFilesSelected}
                     className="sr-only"
                   />
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    title={isAr ? 'إرفاق ملفات (حتى 10 ميجابايت)' : 'Attach files (max 10MB)'}
+                    title={isAr ? 'إرفاق أي نوع ملف (حتى 10 ميجابايت)' : 'Attach any file type (max 10MB)'}
                     aria-label={copy.chat.files}
                     className="inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#080D19] hover:border-[#00D5FF] text-xs font-semibold cursor-pointer shrink-0 transition-colors"
                   >

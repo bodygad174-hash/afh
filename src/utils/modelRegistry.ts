@@ -14,14 +14,16 @@ export interface AFHModelSeedConfig extends AdminAIModelConfig {
   defaultSystemGuidance: string;
 }
 
+export const UNIVERSAL_MIME_PREFIXES: string[] = ['*/*'];
+
 export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
   {
     id: 'afh-flash',
     name: 'AFH Flash',
     badgeAr: 'سريع ومجاني',
     badgeEn: 'Fast · Free',
-    capabilities: ['chat', 'code', 'documents'],
-    acceptedMimePrefixes: ['text/', 'application/pdf', 'application/json'],
+    capabilities: ['chat', 'code', 'documents', 'vision', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-3.1-flash-lite',
     configured: true,
@@ -32,8 +34,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 250,
     monthlyLimit: 5000,
     sortOrder: 1,
-    descriptionAr: 'نموذج AFH السريع للمحادثات اليومية، التلخيص، وصياغة النصوص باستجابة فورية.',
-    descriptionEn: 'Ultra-fast AFH model for everyday answers, summaries, and clean daily workflows.',
+    descriptionAr: 'نموذج AFH السريع للمحادثات اليومية، تحليل جميع أنواع الملفات والصور، وصياغة النصوص باستجابة فورية.',
+    descriptionEn: 'Ultra-fast AFH model for everyday answers, all file types, image inspection, and clean workflows.',
     defaultSystemGuidance:
       'Be crisp, responsive, direct, and well-structured using clean Markdown.',
   },
@@ -42,8 +44,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     name: 'AFH Pro',
     badgeAr: 'تحليل عميق',
     badgeEn: 'Deep Reasoning',
-    capabilities: ['chat', 'code', 'vision', 'documents'],
-    acceptedMimePrefixes: ['image/', 'text/', 'application/pdf', 'application/json'],
+    capabilities: ['chat', 'code', 'vision', 'documents', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-4-hydrogen',
     configured: true,
@@ -54,8 +56,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 120,
     monthlyLimit: 2400,
     sortOrder: 2,
-    descriptionAr: 'نموذج الاستدلال المتقدم للمهام المعقدة، التخطيط الاستراتيجي، وتحليل المستندات.',
-    descriptionEn: 'Advanced AFH reasoning model for complex analysis, strategy, and multi-step logic.',
+    descriptionAr: 'نموذج الاستدلال المتقدم للمهام المعقدة، التخطيط الاستراتيجي، وتحليل جميع المستندات والملفات.',
+    descriptionEn: 'Advanced AFH reasoning model for complex analysis, strategy, and all file formats.',
     defaultSystemGuidance:
       'Think systematically step-by-step, verify assumptions, and give comprehensive high-clarity answers.',
   },
@@ -64,8 +66,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     name: 'AFH Code',
     badgeAr: 'هندسة برمجيات',
     badgeEn: 'Code & Arch',
-    capabilities: ['chat', 'code', 'documents'],
-    acceptedMimePrefixes: ['text/', 'application/json', 'application/pdf'],
+    capabilities: ['chat', 'code', 'documents', 'vision', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-4-hydrogen',
     configured: true,
@@ -76,8 +78,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 160,
     monthlyLimit: 3200,
     sortOrder: 3,
-    descriptionAr: 'متخصص في كتابة الأكواد النظيفة، تصحيح الأخطاء، وهندسة الأنظمة والواجهات.',
-    descriptionEn: 'Purpose-built AFH coding specialist for clean architecture, debugging, and TypeScript/SQL/APIs.',
+    descriptionAr: 'متخصص في كتابة الأكواد النظيفة، تصحيح الأخطاء، وهندسة الأنظمة مع قبول كافة الملفات والصور.',
+    descriptionEn: 'Purpose-built AFH coding specialist for clean architecture, debugging, and all project file types.',
     defaultSystemGuidance:
       'Respond like a Principal Software Engineer. Always format code in fenced language blocks, cover edge cases, and keep explanations practical.',
   },
@@ -86,8 +88,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     name: 'AFH Study',
     badgeAr: 'شرح وتبسيط',
     badgeEn: 'Guided Study',
-    capabilities: ['chat', 'vision', 'documents'],
-    acceptedMimePrefixes: ['image/', 'text/', 'application/pdf'],
+    capabilities: ['chat', 'vision', 'documents', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-3.1-flash-lite',
     configured: true,
@@ -98,8 +100,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 200,
     monthlyLimit: 4000,
     sortOrder: 4,
-    descriptionAr: 'شروحات منظمة خطوة بخطوة، تبسيط المفاهيم الصعبة، وحل التمارين بوضوح.',
-    descriptionEn: 'Structured step-by-step explanations, concept breakdowns, and interactive study assistance.',
+    descriptionAr: 'شروحات منظمة خطوة بخطوة، تبسيط المفاهيم الصعبة، وحل التمارين من أي ملف أو صورة.',
+    descriptionEn: 'Structured step-by-step explanations, concept breakdowns, and study help across any file type.',
     defaultSystemGuidance:
       'Explain concepts clearly step-by-step with intuitive examples, concise summary tables, and clear formulas.',
   },
@@ -108,8 +110,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     name: 'AFH Creative',
     badgeAr: 'إبداع ومحتوى',
     badgeEn: 'Creative & Media',
-    capabilities: ['chat', 'image'],
-    acceptedMimePrefixes: ['image/', 'text/'],
+    capabilities: ['chat', 'image', 'vision', 'documents', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-4-hydrogen',
     configured: true,
@@ -120,8 +122,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 140,
     monthlyLimit: 2800,
     sortOrder: 5,
-    descriptionAr: 'توليد الأفكار الإبداعية، كتابة السيناريوهات، وإخراج المحتوى المرئي والصور.',
-    descriptionEn: 'Creative writing, storyboarding, brand copywriting, and visual prompt direction.',
+    descriptionAr: 'توليد الأفكار الإبداعية، كتابة السيناريوهات، وإخراج المحتوى المرئي مع قبول جميع الملفات.',
+    descriptionEn: 'Creative writing, storyboarding, brand copywriting, and visual direction with all file types.',
     defaultSystemGuidance:
       'Craft imaginative, vivid, brand-aligned Arabic and English copy, visual directions, and scripts.',
   },
@@ -131,7 +133,7 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     badgeAr: 'رؤية ووسائط',
     badgeEn: 'Multimodal',
     capabilities: ['chat', 'vision', 'documents', 'image', 'audio'],
-    acceptedMimePrefixes: ['image/', 'audio/', 'video/', 'application/pdf', 'text/'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-4-hydrogen',
     configured: true,
@@ -142,8 +144,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 100,
     monthlyLimit: 2000,
     sortOrder: 6,
-    descriptionAr: 'فهم الصور والملفات المرئية، استخراج النصوص (OCR)، وتحليل الصوت والفيديو.',
-    descriptionEn: 'Visual intelligence for image understanding, OCR, PDF inspection, and multimodal media.',
+    descriptionAr: 'فهم الصور والملفات المرئية، استخراج النصوص (OCR)، وتحليل الصوت والفيديو وكافة الملفات.',
+    descriptionEn: 'Visual intelligence for image understanding, OCR, PDF inspection, audio, video, and any file.',
     defaultSystemGuidance:
       'Inspect attached visual, document, and media payloads thoroughly without inventing unseen details.',
   },
@@ -152,8 +154,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     name: 'AFH Research',
     badgeAr: 'بحث موثّق',
     badgeEn: 'Web Research',
-    capabilities: ['chat', 'research', 'search', 'documents'],
-    acceptedMimePrefixes: ['text/', 'application/pdf', 'application/json'],
+    capabilities: ['chat', 'research', 'search', 'documents', 'vision', 'audio'],
+    acceptedMimePrefixes: [...UNIVERSAL_MIME_PREFIXES],
     provider: 'gemini',
     providerModel: 'gemini-4-hydrogen',
     configured: true,
@@ -164,8 +166,8 @@ export const DEFAULT_AFH_MODEL_SEEDS: AFHModelSeedConfig[] = [
     dailyLimit: 90,
     monthlyLimit: 1800,
     sortOrder: 7,
-    descriptionAr: 'بحث متعمق مدعوم بمصادر الويب الموثقة وتقارير منظمة طويلة النفس.',
-    descriptionEn: 'Deep web-grounded research, citation verification, and structured long-form reports.',
+    descriptionAr: 'بحث متعمق مدعوم بمصادر الويب الموثقة وتحليل كافة أنواع المستندات والملفات.',
+    descriptionEn: 'Deep web-grounded research, citation verification, and analysis across all file types.',
     defaultSystemGuidance:
       'Provide thorough, source-verified research synthesis with clear sections and verified facts.',
   },
@@ -240,6 +242,104 @@ export function isAdminEmail(email?: string | null, extraEnvList?: string): bool
   return allowSet.has(normalized);
 }
 
+export function inferAttachmentMimeType(name?: string, mimeType?: string): string {
+  const raw = (mimeType || '').trim().toLowerCase();
+  if (raw && raw !== 'application/octet-stream') {
+    return raw;
+  }
+  const ext = (name || '').trim().toLowerCase().split('.').pop() || '';
+  switch (ext) {
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'png':
+      return 'image/png';
+    case 'webp':
+      return 'image/webp';
+    case 'gif':
+      return 'image/gif';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'bmp':
+      return 'image/bmp';
+    case 'ico':
+      return 'image/x-icon';
+    case 'heic':
+      return 'image/heic';
+    case 'heif':
+      return 'image/heif';
+    case 'pdf':
+      return 'application/pdf';
+    case 'json':
+      return 'application/json';
+    case 'xml':
+      return 'application/xml';
+    case 'doc':
+      return 'application/msword';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'xls':
+      return 'application/vnd.ms-excel';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'ppt':
+      return 'application/vnd.ms-powerpoint';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    case 'zip':
+      return 'application/zip';
+    case 'txt':
+    case 'md':
+    case 'markdown':
+    case 'csv':
+    case 'tsv':
+    case 'ts':
+    case 'tsx':
+    case 'js':
+    case 'jsx':
+    case 'py':
+    case 'sql':
+    case 'html':
+    case 'css':
+    case 'yml':
+    case 'yaml':
+    case 'sh':
+    case 'env':
+    case 'log':
+    case 'java':
+    case 'cpp':
+    case 'c':
+    case 'go':
+    case 'rs':
+    case 'php':
+      return 'text/plain';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'wav':
+      return 'audio/wav';
+    case 'ogg':
+      return 'audio/ogg';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'aac':
+      return 'audio/aac';
+    case 'flac':
+      return 'audio/flac';
+    case 'mp4':
+      return 'video/mp4';
+    case 'webm':
+      return 'video/webm';
+    case 'mov':
+      return 'video/quicktime';
+    case 'avi':
+      return 'video/x-msvideo';
+    case 'mkv':
+      return 'video/x-matroska';
+    default:
+      return raw || 'application/octet-stream';
+  }
+}
+
 export function checkAttachmentCompatibility(
   model: Pick<AIModelInfo, 'id' | 'name' | 'capabilities' | 'acceptedMimePrefixes'>,
   attachments: Array<Pick<ChatAttachment, 'name' | 'mimeType'>>
@@ -253,9 +353,18 @@ export function checkAttachmentCompatibility(
     return { compatible: true, incompatibleFiles: [], reasonAr: '', reasonEn: '' };
   }
 
+  // Universal wildcard support: allow all file types if model accepts */* or *
+  const allowsAll = model.acceptedMimePrefixes.some((prefix) => {
+    const p = prefix.trim().toLowerCase();
+    return p === '*/*' || p === '*' || p === '';
+  });
+  if (allowsAll) {
+    return { compatible: true, incompatibleFiles: [], reasonAr: '', reasonEn: '' };
+  }
+
   const incompatibleFiles: string[] = [];
   for (const att of attachments) {
-    const mime = (att.mimeType || 'application/octet-stream').toLowerCase();
+    const mime = inferAttachmentMimeType(att.name, att.mimeType);
     const isImage = mime.startsWith('image/');
     const isAudioOrVideo = mime.startsWith('audio/') || mime.startsWith('video/');
 
@@ -286,6 +395,28 @@ export function checkAttachmentCompatibility(
     reasonAr: `النموذج ${model.name} لا يدعم نوع الملفات المرفقة (${list}). اختر AFH Vision أو أزل المرفقات للمتابعة.`,
     reasonEn: `${model.name} does not support the attached file type (${incompatibleFiles.join(', ')}). Switch to AFH Vision or remove the attachment.`,
   };
+}
+
+export function findCompatibleModelForAttachments(
+  models: AIModelInfo[],
+  attachments: Array<Pick<ChatAttachment, 'name' | 'mimeType'>>,
+  preferredIds: string[] = ['afh-vision', 'afh-pro', 'afh-flash']
+): AIModelInfo | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  const usable = models.filter(
+    (m) =>
+      m.enabled &&
+      m.configured &&
+      m.availability !== 'disabled' &&
+      m.availability !== 'unconfigured' &&
+      checkAttachmentCompatibility(m, attachments).compatible
+  );
+  if (usable.length === 0) return undefined;
+  for (const prefId of preferredIds) {
+    const match = usable.find((m) => m.id === prefId);
+    if (match) return match;
+  }
+  return usable[0];
 }
 
 export function checkModelSwitchCompatibility(

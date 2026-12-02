@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Film, Loader2, RefreshCw, X } from 'lucide-react';
-import { renderWhiteboardFrame } from '../engine/canvasRenderer';
-import { computeTimeline, findActiveScene, getCanvasDimensions } from '../engine/timeline';
-import { decodeAudioBase64 } from '../engine/audioUtils';
-import { MUSIC_LIBRARY, resolveProjectMusicBuffer } from '../engine/musicLibrary';
+import { renderProjectAndExportVideo } from '../engine/lessonVideoRunner';
+import { computeTimeline, getCanvasDimensions } from '../engine/timeline';
+import { MUSIC_LIBRARY } from '../engine/musicLibrary';
 import type { ProjectState } from '../types/studio';
 
 interface ExportModalProps {
@@ -11,41 +10,6 @@ interface ExportModalProps {
   onClose: () => void;
   project: ProjectState;
   defaultFps?: 30 | 60;
-}
-
-function loadImage(src?: string, fallbackSrc?: string): Promise<HTMLImageElement | null> {
-  if (!src) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => {
-      if (fallbackSrc && img.src !== fallbackSrc && !img.src.endsWith('unnamed_85d7f1a0.jpg')) {
-        img.src = fallbackSrc;
-      } else {
-        resolve(null);
-      }
-    };
-    img.src = src;
-  });
-}
-
-function loadVideo(src?: string): Promise<HTMLVideoElement | null> {
-  if (!src) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const vid = document.createElement('video');
-    vid.muted = true;
-    vid.playsInline = true;
-    vid.loop = true;
-    vid.preload = 'auto';
-    const done = (ok: boolean) => {
-      vid.onloadeddata = null;
-      vid.onerror = null;
-      resolve(ok ? vid : null);
-    };
-    vid.onloadeddata = () => done(true);
-    vid.onerror = () => done(false);
-    vid.src = src;
-  });
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -57,17 +21,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>('idle');
   const [progressPct, setProgressPct] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-  const [downloadExt, setDownloadExt] = useState<'webm' | 'mp4'>('webm');
+  const [downloadExt, setDownloadExt] = useState<'webm' | 'mp4'>('mp4');
   const [fps, setFps] = useState<30 | 60>(defaultFps);
-  const [formatChoice, setFormatChoice] = useState<'webm' | 'mp4'>('webm');
+  const [formatChoice, setFormatChoice] = useState<'webm' | 'mp4'>('mp4');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const cancelRef = useRef(false);
-  const activeRecorderRef = useRef<MediaRecorder | null>(null);
-
-  const mp4Supported =
-    typeof MediaRecorder !== 'undefined' &&
-    (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2') ||
-      MediaRecorder.isTypeSupported('video/mp4'));
+  const cancelSignalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
 
   useEffect(() => {
     setFps(defaultFps);
@@ -75,7 +33,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   useEffect(() => {
     return () => {
-      cancelRef.current = true;
+      cancelSignalRef.current.cancelled = true;
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     };
   }, [downloadUrl]);
@@ -95,21 +53,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const trackId = project.musicTrackId || 'none';
   const hasBgMusic =
     trackId !== 'none' && (trackId !== 'custom' || Boolean(project.customMusicDataUrl));
-  const hasAnyAudio = hasVoiceAudio || hasBgMusic || hasImportedVideoAudio;
   const activeTrackLabel =
     trackId === 'custom'
       ? project.customMusicName || 'موسيقى مخصصة'
       : MUSIC_LIBRARY.find((m) => m.id === trackId)?.name || 'بدون موسيقى';
 
   const cancelExport = () => {
-    cancelRef.current = true;
-    try {
-      if (activeRecorderRef.current && activeRecorderRef.current.state !== 'inactive') {
-        activeRecorderRef.current.stop();
-      }
-    } catch {
-      // ignore
-    }
+    cancelSignalRef.current.cancelled = true;
     setStatus('idle');
     setProgressPct(0);
   };
@@ -120,7 +70,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setStatus('error');
       return;
     }
-    cancelRef.current = false;
+    const signal = { cancelled: false };
+    cancelSignalRef.current = signal;
     setStatus('rendering');
     setProgressPct(0);
     setErrorMsg(null);
@@ -129,228 +80,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setDownloadUrl(null);
     }
 
-    let audioCtx: AudioContext | null = null;
     try {
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = dims.width;
-      offCanvas.height = dims.height;
-      const ctx = offCanvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context unavailable.');
-
-      const [loadedLogo, loadedPen] = await Promise.all([
-        loadImage(
-          project.brand.logoDataUrl,
-          '/assets/aistudio/WhatsApp_Image_2026-11-22_at_9.14.53_PM_a715e1d4.jpeg'
-        ),
-        loadImage(project.brand.customPenDataUrl),
-      ]);
-
-      const sceneImageMap = new Map<string, HTMLImageElement>();
-      const sceneBeforeImageMap = new Map<string, HTMLImageElement>();
-      const sceneVideoMap = new Map<string, HTMLVideoElement>();
-      await Promise.all(
-        project.scenes.map(async (sc) => {
-          if (sc.customImageDataUrl) {
-            const img = await loadImage(sc.customImageDataUrl);
-            if (img) sceneImageMap.set(sc.id, img);
-          }
-          if (sc.beforeImageDataUrl) {
-            const bImg = await loadImage(sc.beforeImageDataUrl);
-            if (bImg) sceneBeforeImageMap.set(sc.id, bImg);
-          }
-          if (sc.customVideoDataUrl) {
-            const vid = await loadVideo(sc.customVideoDataUrl);
-            if (vid) sceneVideoMap.set(sc.id, vid);
-          }
-        })
-      );
-
-      const videoStream = offCanvas.captureStream(fps);
-      const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-
-      if (hasAnyAudio) {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        audioCtx = new AudioCtx();
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume();
-        }
-        const dest = audioCtx.createMediaStreamDestination();
-
-        if (hasBgMusic) {
-          const musicBuffer = await resolveProjectMusicBuffer(audioCtx, project);
-          if (musicBuffer) {
-            const musicGain = audioCtx.createGain();
-            musicGain.gain.value = Math.max(0, Math.min(1, project.musicVolume ?? 0.22));
-            const bgSrc = audioCtx.createBufferSource();
-            bgSrc.buffer = musicBuffer;
-            bgSrc.loop = true;
-            bgSrc.connect(musicGain);
-            musicGain.connect(dest);
-            bgSrc.start(audioCtx.currentTime);
-            bgSrc.stop(audioCtx.currentTime + totalDurationSec + 0.15);
-          }
-        }
-
-        for (const entry of entries) {
-          if (entry.scene.audioBase64) {
-            try {
-              const buffer = await decodeAudioBase64(audioCtx, entry.scene.audioBase64);
-              const src = audioCtx.createBufferSource();
-              src.buffer = buffer;
-              src.connect(dest);
-              src.start(audioCtx.currentTime + entry.startSec);
-            } catch {
-              // skip invalid clip
-            }
-          }
-          if (entry.scene.customVideoDataUrl && entry.scene.preserveVideoAudio !== false) {
-            try {
-              const resp = await fetch(entry.scene.customVideoDataUrl);
-              const arrBuf = await resp.arrayBuffer();
-              const vidAudioBuf = await audioCtx.decodeAudioData(arrBuf);
-              const vGain = audioCtx.createGain();
-              vGain.gain.value = Math.max(0, Math.min(1, entry.scene.videoAudioVolume ?? 1));
-              const vSrc = audioCtx.createBufferSource();
-              vSrc.buffer = vidAudioBuf;
-              vSrc.loop = true;
-              vSrc.connect(vGain);
-              vGain.connect(dest);
-              const sceneDur = Math.max(0.1, entry.endSec - entry.startSec);
-              vSrc.start(audioCtx.currentTime + entry.startSec);
-              vSrc.stop(audioCtx.currentTime + entry.startSec + sceneDur);
-            } catch {
-              // skip video clip if container has no decodable audio track
-            }
-          }
-        }
-        tracks.push(...dest.stream.getAudioTracks());
-      }
-
-      const combinedStream = new MediaStream(tracks);
-      let mimeType = 'video/webm';
-      let ext: 'webm' | 'mp4' = 'webm';
-
-      if (formatChoice === 'mp4' && mp4Supported) {
-        mimeType = MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2')
-          ? 'video/mp4;codecs=avc1,mp4a.40.2'
-          : 'video/mp4';
-        ext = 'mp4';
-      } else {
-        mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-          ? 'video/webm;codecs=vp9,opus'
-          : MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
-            ? 'video/webm;codecs=vp8,opus'
-            : 'video/webm';
-      }
-
-      const recorder = new MediaRecorder(combinedStream, {
-        mimeType,
-        videoBitsPerSecond: fps === 60 ? 8_000_000 : 6_000_000,
-      });
-      activeRecorderRef.current = recorder;
-
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
-      const recordingDone = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: ext === 'mp4' ? 'video/mp4' : 'video/webm' }));
-        };
+      const output = await renderProjectAndExportVideo(project, {
+        fps,
+        format: formatChoice,
+        onProgress: (pct) => setProgressPct(pct),
+        cancelSignal: signal,
       });
 
-      recorder.start(200);
-      const startMs = performance.now();
+      if (signal.cancelled) return;
 
-      let activeExportVideoId: string | null = null;
-      await new Promise<void>((resolve) => {
-        const step = () => {
-          if (cancelRef.current) {
-            resolve();
-            return;
-          }
-          const elapsedSec = (performance.now() - startMs) / 1000;
-          const clamped = Math.min(elapsedSec, totalDurationSec);
-          const match = findActiveScene(entries, clamped);
-          const sceneImg = match ? sceneImageMap.get(match.entry.scene.id) ?? null : null;
-          const beforeImg = match ? sceneBeforeImageMap.get(match.entry.scene.id) ?? null : null;
-          const sceneVideo = match ? sceneVideoMap.get(match.entry.scene.id) ?? null : null;
-
-          if (match && sceneVideo && activeExportVideoId !== match.entry.scene.id) {
-            sceneVideoMap.forEach((v, id) => {
-              if (id !== match.entry.scene.id && !v.paused) v.pause();
-            });
-            sceneVideo.currentTime = 0;
-            sceneVideo.play().catch(() => {});
-            activeExportVideoId = match.entry.scene.id;
-          }
-
-          renderWhiteboardFrame(ctx, project, clamped, {
-            logoImg: loadedLogo,
-            sceneImg,
-            beforeImg,
-            penImg: loadedPen,
-            sceneVideo,
-          });
-          setProgressPct(Math.min(99, Math.round((clamped / totalDurationSec) * 100)));
-
-          if (elapsedSec >= totalDurationSec) {
-            resolve();
-            return;
-          }
-          requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      });
-
-      sceneVideoMap.forEach((v) => {
-        v.pause();
-        v.removeAttribute('src');
-      });
-
-      if (recorder.state !== 'inactive') {
-        recorder.stop();
-      }
-      tracks.forEach((t) => t.stop());
-      if (audioCtx && audioCtx.state !== 'closed') {
-        await audioCtx.close();
-      }
-
-      if (cancelRef.current) return;
-
-      const blob = await recordingDone;
-      if (blob.size < 1000) {
-        throw new Error('ملف الفيديو الناتج فارغ أو غير صالح. تأكد من إبقاء التبويب نشطاً وأعد المحاولة.');
-      }
-
-      // Record validated export metadata on server
-      fetch('/api/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: project.title,
-          width: dims.width,
-          height: dims.height,
-          fps,
-          format: ext,
-          sceneCount: entries.length,
-          totalDurationSec,
-          status: 'completed',
-        }),
-      }).catch(() => {});
-
-      const url = URL.createObjectURL(blob);
-      setDownloadExt(ext);
+      const url = URL.createObjectURL(output.blob);
+      setDownloadExt(output.ext);
       setDownloadUrl(url);
       setProgressPct(100);
       setStatus('done');
     } catch (err) {
-      if (audioCtx && audioCtx.state !== 'closed') {
-        audioCtx.close().catch(() => {});
-      }
+      if (signal.cancelled) return;
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تصدير الفيديو في هذا المتصفح.');
       setStatus('error');
     }
@@ -445,8 +191,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 onChange={(e) => setFormatChoice(e.target.value === 'mp4' ? 'mp4' : 'webm')}
                 className="w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-xs text-[#2D3748] focus:border-[#FF6F61] focus:outline-none"
               >
-                <option value="webm">WebM (أعلى جودة)</option>
-                {mp4Supported && <option value="mp4">MP4 (متوافق مع الجوال)</option>}
+                <option value="mp4">MP4 (H.264 — موصى به لجميع الأجهزة)</option>
+                <option value="webm">WebM (مباشر من المتصفح)</option>
               </select>
             </div>
           </div>

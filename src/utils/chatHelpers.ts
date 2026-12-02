@@ -1,4 +1,4 @@
-import type { ChatSession } from '../types/studio';
+import type { ChatSession } from '../types/studio.ts';
 
 export type MarkdownBlock =
   | { type: 'heading'; level: 1 | 2 | 3; text: string }
@@ -253,5 +253,124 @@ export function stripChatBinaryDataForStorage(sessions: ChatSession[]): ChatSess
           dataBase64: undefined,
         })),
       })),
+    }));
+}
+
+export type ChatHistoryFilter = 'active' | 'pinned' | 'archived';
+
+export type ChatDateBucketKey = 'pinned' | 'today' | 'yesterday' | 'week' | 'older' | 'archived';
+
+export interface ChatSessionGroup {
+  key: ChatDateBucketKey;
+  label: string;
+  sessions: ChatSession[];
+}
+
+export function groupChatSessionsByDate(
+  sessions: ChatSession[],
+  options: {
+    filter?: ChatHistoryFilter;
+    searchQuery?: string;
+    language?: 'ar' | 'en';
+    nowMs?: number;
+  } = {}
+): ChatSessionGroup[] {
+  const filter = options.filter ?? 'active';
+  const language = options.language === 'en' ? 'en' : 'ar';
+  const isAr = language === 'ar';
+  const q = (options.searchQuery || '').trim().toLowerCase();
+  const now = new Date(options.nowMs ?? Date.now());
+  const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const startOfWeek = startOfToday - 7 * 24 * 60 * 60 * 1000;
+
+  const filtered = sessions.filter((s) => {
+    const isArch = Boolean(s.isArchived);
+    if (filter === 'archived') {
+      if (!isArch) return false;
+    } else {
+      if (isArch) return false;
+      if (filter === 'pinned' && !s.isPinned) return false;
+    }
+    if (!q) return true;
+    return (
+      (s.title || '').toLowerCase().includes(q) ||
+      s.messages.some((m) => (m.content || '').toLowerCase().includes(q))
+    );
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const tA = new Date(a.updatedAt || a.createdAt).getTime();
+    const tB = new Date(b.updatedAt || b.createdAt).getTime();
+    return (Number.isFinite(tB) ? tB : 0) - (Number.isFinite(tA) ? tA : 0);
+  });
+
+  if (filter === 'archived') {
+    return sorted.length > 0
+      ? [
+          {
+            key: 'archived',
+            label: isAr ? 'المحادثات المؤرشفة' : 'Archived',
+            sessions: sorted,
+          },
+        ]
+      : [];
+  }
+
+  const buckets: Record<Exclude<ChatDateBucketKey, 'archived'>, ChatSession[]> = {
+    pinned: [],
+    today: [],
+    yesterday: [],
+    week: [],
+    older: [],
+  };
+
+  for (const session of sorted) {
+    if (session.isPinned) {
+      buckets.pinned.push(session);
+      continue;
+    }
+    const ts = new Date(session.updatedAt || session.createdAt).getTime();
+    const dayTs = Number.isFinite(ts)
+      ? Date.UTC(
+          new Date(ts).getUTCFullYear(),
+          new Date(ts).getUTCMonth(),
+          new Date(ts).getUTCDate()
+        )
+      : startOfToday;
+
+    if (dayTs >= startOfToday) {
+      buckets.today.push(session);
+    } else if (dayTs >= startOfYesterday) {
+      buckets.yesterday.push(session);
+    } else if (dayTs >= startOfWeek) {
+      buckets.week.push(session);
+    } else {
+      buckets.older.push(session);
+    }
+  }
+
+  const labels: Record<Exclude<ChatDateBucketKey, 'archived'>, string> = {
+    pinned: isAr ? 'المثبتة' : 'Pinned',
+    today: isAr ? 'اليوم' : 'Today',
+    yesterday: isAr ? 'أمس' : 'Yesterday',
+    week: isAr ? 'آخر ٧ أيام' : 'Previous 7 Days',
+    older: isAr ? 'أقدم' : 'Older',
+  };
+
+  const order: Array<Exclude<ChatDateBucketKey, 'archived'>> = [
+    'pinned',
+    'today',
+    'yesterday',
+    'week',
+    'older',
+  ];
+
+  return order
+    .filter((key) => buckets[key].length > 0)
+    .map((key) => ({
+      key,
+      label: labels[key],
+      sessions: buckets[key],
     }));
 }

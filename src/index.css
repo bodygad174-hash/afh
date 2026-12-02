@@ -31,6 +31,13 @@
     --afh-text: #0F172A;
     --afh-text-muted: #475569;
     --afh-success: #10B981;
+    --afh-radius-md: 0.75rem;
+    --afh-radius-lg: 1rem;
+    --afh-panel-gap: 1rem;
+  }
+
+  html[data-density="compact"] {
+    --afh-panel-gap: 0.625rem;
   }
 
   html.dark,

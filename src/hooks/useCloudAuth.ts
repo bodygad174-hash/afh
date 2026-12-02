@@ -26,6 +26,7 @@ export interface CloudAuthState {
   signInWithEmail: (email: string, password: string) => Promise<User | null>;
   registerWithEmail: (name: string, email: string, password: string) => Promise<User | null>;
   sendPasswordReset: (email: string) => Promise<boolean>;
+  updateUserDisplayName: (displayName: string) => Promise<boolean>;
   deleteUserAccount: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   clearAuthError: () => void;
@@ -210,6 +211,46 @@ export function useCloudAuth(): CloudAuthState {
     }
   }, []);
 
+  const updateUserDisplayName = useCallback(async (displayName: string): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    const trimmed = displayName.trim();
+    if (trimmed.length < 2) {
+      setAuthError('يجب أن يكون الاسم حرفين على الأقل.');
+      return false;
+    }
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await updateProfile(current, { displayName: trimmed });
+      const token = await current.getIdToken();
+      tokenRef.current = token;
+      const res = await fetch('/api/account/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ displayName: trimmed }),
+      });
+      if (!res.ok) {
+        const errData = await safeParseJsonResponse<{ error?: string }>(res).catch(() => ({ error: undefined }));
+        throw new Error(errData.error || 'تعذر تحديث الاسم الشخصي.');
+      }
+      const data = await safeParseJsonResponse<{ summary?: AccountUsageSummary }>(res);
+      if (data.summary) {
+        setAccountSummary(data.summary);
+      }
+      setUser(auth.currentUser);
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseAuthError(err, 'تعذر تحديث الاسم الشخصي.'));
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, []);
+
   const deleteUserAccount = useCallback(async (): Promise<boolean> => {
     const current = auth.currentUser;
     if (!current) return false;
@@ -254,6 +295,7 @@ export function useCloudAuth(): CloudAuthState {
     signInWithEmail,
     registerWithEmail,
     sendPasswordReset,
+    updateUserDisplayName,
     deleteUserAccount,
     signOutUser,
     clearAuthError,

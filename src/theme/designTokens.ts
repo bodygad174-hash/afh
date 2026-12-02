@@ -1,4 +1,4 @@
-import type { AppSettings } from '../types/studio';
+import type { AppSettings } from '../types/studio.ts';
 
 export const AFH_COLORS = {
   deepNavy: '#080D19',

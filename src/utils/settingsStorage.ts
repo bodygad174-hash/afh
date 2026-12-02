@@ -1,5 +1,5 @@
-import { AFH_COLORS, applyDesignTokensToRoot } from '../theme/designTokens';
-import type { AppSettings } from '../types/studio';
+import { AFH_COLORS, applyDesignTokensToRoot } from '../theme/designTokens.ts';
+import type { AppSettings } from '../types/studio.ts';
 
 const SETTINGS_STORAGE_KEY = 'afh_ai_settings_v3';
 const LEGACY_SETTINGS_KEY = 'afh_ai_settings_v2';
@@ -150,16 +150,22 @@ export function saveAppSettings(settings: AppSettings): void {
   }
 }
 
+export function resolveThemeMode(
+  theme: AppSettings['theme'],
+  prefersDark: boolean
+): 'light' | 'dark' {
+  if (theme === 'light') return 'light';
+  if (theme === 'system') return prefersDark ? 'dark' : 'light';
+  return 'dark';
+}
+
 export function applyThemeToDocument(settings: AppSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  let resolved: 'light' | 'dark' = 'dark';
-  if (settings.theme === 'light') {
-    resolved = 'light';
-  } else if (settings.theme === 'system') {
-    resolved = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
+  const prefersDark = Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  const resolved = resolveThemeMode(settings.theme, prefersDark);
   root.setAttribute('data-theme', resolved);
+  root.setAttribute('data-density', settings.density === 'compact' ? 'compact' : 'comfortable');
   root.classList.toggle('dark', resolved === 'dark');
   root.lang = settings.language === 'en' ? 'en' : 'ar';
   root.dir = settings.language === 'en' ? 'ltr' : 'rtl';
